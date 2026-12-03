@@ -430,6 +430,7 @@ func main() {
 	// Initialize thread-safe webhook secret with config value
 	stripeH.SetWebhookSecret(cfg.StripeWebhookSecret)
 	expiryChecker := service.NewExpiryChecker(db, emailSvc, webhookSvc, logger)
+	licenseSvc.SetLimitNotifier(service.NewLimitNotifier(db, emailSvc, webhookSvc, logger))
 	if cfg.StripeSecretKey != "" {
 		expiryChecker.EndPastDueUpgrade = stripeH.EndPastDueUpgrade
 		expiryChecker.EndGraceExpiredUpgrade = stripeH.EndGraceExpiredUpgrade
@@ -922,9 +923,19 @@ func main() {
 		signup.POST("/:checkout_id/verify", authH.SignupVerify)
 	}
 
+	// The "turn these emails off" link in follow-up emails. Public: the
+	// signed token in the link is the only credential, as RFC 8058's
+	// one-click unsubscribe requires (no login, no redirect).
+	unsubH := &handler.UnsubscribeHandler{Store: db, Email: emailSvc, Webhook: webhookSvc}
+	unsubLimit := middleware.RateLimitByIPScoped("unsubscribe", 60, time.Minute)
+	v1.GET("/email/unsubscribe", unsubLimit, unsubH.Get)
+	v1.POST("/email/unsubscribe", unsubLimit, unsubH.Post)
+
 	portal := v1.Group("/portal", middleware.SessionAuth(cfg.JWTSecret, db.FindUserIsAdmin))
 	{
 		portal.GET("/me", authH.Me)
+		portal.GET("/email-preferences", unsubH.PortalGet)
+		portal.PUT("/email-preferences", unsubH.PortalPut)
 		portal.GET("/licenses", func(c *gin.Context) {
 			emailVal, _ := c.Get("email")
 			emailStr, ok := emailVal.(string)
@@ -1172,6 +1183,7 @@ func main() {
 		// Mails the key to the address on the licence, for a send
 		// that never arrived. Recipient is not caller-supplied.
 		licWrite.POST("/licenses/:id/resend-email", adminH.ResendLicenseEmail)
+		licWrite.POST("/licenses/:id/followups", adminH.SendCustomerFollowup)
 		licWrite.POST("/licenses", adminH.CreateLicense)
 		licWrite.POST("/licenses/:id/refund", adminH.RefundLicense)
 		licWrite.POST("/licenses/:id/revoke", adminH.RevokeLicense)
@@ -1241,6 +1253,9 @@ func main() {
 		admin.GET("/audit-logs", adminH.ListAuditLogs)
 		admin.GET("/users", adminH.ListUsers)
 		admin.GET("/users/:id", adminH.GetUserDetail)
+		admin.GET("/users/:id/emails", adminH.GetCustomerFollowups)
+		admin.GET("/followups/reach", adminH.GetFollowupReach)
+		admin.POST("/followups/test", adminH.SendFollowupTest)
 
 		// ─── Releases (industry-standard bundle model) ───
 		// Resource: release with multiple platform artifacts (mirrors

@@ -61,6 +61,7 @@ func (c *ExpiryChecker) RunAll(ctx context.Context) {
 	c.CleanupExpiredActivations(ctx)
 	c.SyncSubscriptionStates(ctx)
 	c.FinishSeatRemovals(ctx)
+	c.SendFollowUps(ctx, time.Now())
 }
 
 // FinishSeatRemovals repairs what an older version leaves when it runs

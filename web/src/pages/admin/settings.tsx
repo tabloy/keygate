@@ -26,6 +26,7 @@ import { SITE_CONFIG_KEY } from "@/hooks/use-site-config"
 import { useI18n } from "@/i18n"
 import { admin } from "@/lib/api"
 import EmailTemplatesManager from "@/pages/admin/email-templates"
+import { FOLLOWUP_DEFAULTS, FOLLOWUP_KEYS, FollowupEmailsCard } from "@/pages/admin/followup-settings"
 
 const TIMEZONES = [
   { value: "UTC", label: "UTC +0:00", city: "UTC" },
@@ -65,7 +66,7 @@ const EMAIL_NOTIFY_GROUPS = [
     kinds: ["license_expired", "trial_expired", "license_suspended", "subscription_canceled", "plan_changed"],
   },
   { group: "billing", kinds: ["payment_failed", "payment_recovered", "payment_action_required"] },
-  { group: "usage", kinds: ["quota_warning", "welcome"] },
+  { group: "usage", kinds: ["quota_warning", "welcome", "activation_limit_reached"] },
 ] as const
 
 type EmailNotifyKind = (typeof EMAIL_NOTIFY_GROUPS)[number]["kinds"][number]
@@ -87,6 +88,7 @@ const EMAIL_NOTIFY_WEBHOOK: Partial<Record<EmailNotifyKind, string>> = {
   payment_failed: "license.payment_failed",
   payment_recovered: "license.payment_recovered",
   quota_warning: "quota.warning",
+  activation_limit_reached: "activation.limit_reached",
 }
 
 // What an unset key means, so undoing an edit leaves the form clean:
@@ -94,6 +96,7 @@ const EMAIL_NOTIFY_WEBHOOK: Partial<Record<EmailNotifyKind, string>> = {
 const SETTING_DEFAULTS: Partial<Record<string, string>> = {
   expiry_reminder_days: DEFAULT_REMINDER_DAYS.join(","),
   ...Object.fromEntries(EMAIL_NOTIFY_KEYS.map((k) => [k, "true"])),
+  ...FOLLOWUP_DEFAULTS,
 }
 const effective = (key: string, value: string | undefined) => (value ?? "") || (SETTING_DEFAULTS[key] ?? "")
 
@@ -124,6 +127,7 @@ const FORM_KEYS = [
   "cloudflare_api_token",
   ...EMAIL_NOTIFY_KEYS,
   "expiry_reminder_days",
+  ...FOLLOWUP_KEYS,
 ] as const
 
 type FormKey = (typeof FORM_KEYS)[number]
@@ -613,6 +617,12 @@ export default function SettingsPage() {
               <p className="text-xs text-muted-foreground sm:col-span-2">{t("settings.autoEmailsAlways")}</p>
             </CardContent>
           </Card>
+
+          <FollowupEmailsCard
+            form={form}
+            set={set}
+            dirty={FOLLOWUP_KEYS.some((k) => effective(k, form[k]) !== effective(k, baseline[k]))}
+          />
         </TabsContent>
 
         <TabsContent value="templates" className="space-y-6">

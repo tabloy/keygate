@@ -2953,6 +2953,12 @@ type QueuedEmail struct {
 	// finishing write carries it, so one that stalled past its lease
 	// cannot report on the mail somebody else has taken over.
 	ClaimToken string `bun:"claim_token"`
+	// FollowupID names the follow-up the mail belongs to (see
+	// email_followups), checked again just before sending; empty for
+	// every other mail. Headers are extra mail headers it needs
+	// (List-Unsubscribe).
+	FollowupID string            `bun:"followup_id"`
+	Headers    map[string]string `bun:"headers,type:jsonb"`
 }
 
 func (s *Store) EnqueueEmail(ctx context.Context, to, subject, body string) error {
@@ -2988,12 +2994,15 @@ func (s *Store) ClaimNextEmail(ctx context.Context) (*QueuedEmail, error) {
 		WITH claimed AS (
 			SELECT id FROM email_queue
 			 WHERE status = 'pending' AND (next_retry IS NULL OR next_retry <= now())
-			 ORDER BY created_at ASC LIMIT 1
+			 -- Follow-ups wait behind everything else, so a large
+			 -- release announcement never holds up a licence key or a
+			 -- payment notice.
+			 ORDER BY (followup_id <> '') ASC, created_at ASC LIMIT 1
 			 FOR UPDATE SKIP LOCKED
 		)
 		UPDATE email_queue q SET next_retry = now() + ?::interval, claim_token = ?
 		  FROM claimed WHERE q.id = claimed.id
-		RETURNING q.id, q.to_addr, q.subject, q.body, q.attempts, q.max_attempts, q.status, q.next_retry, q.error, q.claim_token`,
+		RETURNING q.id, q.to_addr, q.subject, q.body, q.attempts, q.max_attempts, q.status, q.next_retry, q.error, q.claim_token, q.followup_id, q.headers`,
 		emailClaimLease.String(), newID(),
 	).Scan(ctx, &out)
 	if err != nil || len(out) == 0 {
@@ -3031,6 +3040,18 @@ func (s *Store) MarkEmailSent(ctx context.Context, id, token string) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		slog.Warn("email queue: a mail was taken over before this send finished", "email_id", id)
+		return
+	}
+	s.markQueuedFollowup(ctx, id, model.FollowupSent, "")
+}
+
+// markQueuedFollowup records on the follow-up a queued mail belongs to
+// (if any) what became of it.
+func (s *Store) markQueuedFollowup(ctx context.Context, emailID, status, reason string) {
+	if _, err := s.DB.NewRaw(`UPDATE email_followups SET status = ?, reason = ?, updated_at = now()
+		WHERE id = (SELECT followup_id FROM email_queue WHERE id = ? AND followup_id <> '')`,
+		status, reason, emailID).Exec(ctx); err != nil {
+		slog.Warn("email queue: follow-up status not recorded", "email_id", emailID, "error", err)
 	}
 }
 
@@ -3088,6 +3109,15 @@ func (s *Store) MarkEmailFailed(ctx context.Context, id, token, errMsg string) {
 		if err != nil {
 			return err
 		}
+		if status == "failed" {
+			// A follow-up given up on stays given up on: it has no
+			// end date, so reopening it would retry it for ever.
+			if _, err := tx.NewRaw(`UPDATE email_followups SET status = 'failed', reason = ?, updated_at = now()
+				WHERE id = (SELECT followup_id FROM email_queue WHERE id = ? AND followup_id <> '')`,
+				errMsg, id).Exec(ctx); err != nil {
+				return err
+			}
+		}
 		if status != "failed" || notificationID == "" {
 			return nil
 		}
@@ -3127,6 +3157,24 @@ func (s *Store) MarkEmailFailedPermanent(ctx context.Context, id, token, errMsg 
 	`, errMsg, id, token).Exec(ctx)
 	if err != nil {
 		slog.Warn("email queue: could not mark mail permanently failed", "email_id", id, "error", err)
+		return
+	}
+	s.markQueuedFollowup(ctx, id, model.FollowupFailed, errMsg)
+}
+
+// DropQueuedFollowup gives up on a follow-up whose condition no longer
+// holds, recording why. Like MarkEmailFailedPermanent it is never
+// retried; the follow-up is marked dropped, not failed.
+func (s *Store) DropQueuedFollowup(ctx context.Context, id, token, reason string) {
+	res, err := s.DB.NewRaw(`
+		UPDATE email_queue SET status = 'failed', error = ?, next_retry = NULL, claim_token = '', body = ''
+		WHERE id = ? AND claim_token = ?`, "dropped: "+reason, id, token).Exec(ctx)
+	if err != nil {
+		slog.Warn("email queue: could not drop follow-up", "email_id", id, "error", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.markQueuedFollowup(ctx, id, model.FollowupDropped, reason)
 	}
 }
 

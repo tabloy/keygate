@@ -38,6 +38,9 @@ type LicenseService struct {
 	logger     *slog.Logger
 	failures   FailureTracker
 	webhook    *WebhookService
+	// limitNotifier, when set, tells the owner about an installation
+	// refused at the device limit (follow-up emails).
+	limitNotifier *LimitNotifier
 }
 
 func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slog.Logger, failures FailureTracker, webhook *WebhookService) *LicenseService {
@@ -183,6 +186,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		}
 		if err.Error() == "activation limit reached" {
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
+			s.limitNotifier.Notify(lic, max)
 			count, _ := s.store.CountActivations(ctx, lic.ID)
 			return nil, apperr.WithDetails(
 				apperr.Conflict("ACTIVATION_LIMIT", "maximum activations reached"),

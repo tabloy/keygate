@@ -232,6 +232,72 @@ export const checkout = {
 // required. Backend collapses bad/expired/already-accepted into one
 // generic error so an attacker can't probe token validity; only a valid
 // invitation with no seat free says so (SEAT_LIMIT).
+// The "turn these emails off" link from a follow-up email. Public: the
+// signed token is the credential.
+export const emailPreferences = {
+  get: (token: string) =>
+    get<{
+      email: string
+      product: string
+      category: "news" | "reminders"
+      state: "" | "yes" | "no"
+      can_undo: boolean
+    }>(`/email/unsubscribe?t=${encodeURIComponent(token)}`),
+  set: (token: string, state: "yes" | "no") =>
+    post<{ category: string; state: string }>(`/email/unsubscribe?t=${encodeURIComponent(token)}`, { state }),
+}
+
+export interface FollowupRecord {
+  id: string
+  kind: string
+  channel: string
+  license_id?: string
+  product_id?: string
+  seat_id?: string
+  release_id?: string
+  email: string
+  manual: boolean
+  override: boolean
+  actor_id?: string
+  status: "queued" | "sent" | "dropped" | "failed"
+  reason?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface EmailPreference {
+  email: string
+  product_id: string
+  category: "news" | "reminders"
+  state: "yes" | "no"
+  source: string
+  set_at: string
+}
+
+export interface FollowupOption {
+  kind: string
+  available: boolean
+  reason?: string
+  opted_out?: boolean
+}
+
+export interface CustomerEmails {
+  email: string
+  email_configured: boolean
+  licenses: {
+    license_id: string
+    product_id: string
+    product: string
+    plan: string
+    status: string
+    options: FollowupOption[]
+    invites: { seat_id: string; email: string; invited_at: string }[]
+    releases: { id: string; version: string; published_at: string }[]
+  }[]
+  preferences: EmailPreference[]
+  history: FollowupRecord[]
+}
+
 export const invites = {
   accept: (token: string) =>
     post<{ user_id: string; email: string; license_id: string; product_name?: string; role: string }>(
@@ -293,6 +359,13 @@ export const portal = {
   // Moves a licence Stripe doesn't bill (a free plan's) to a paid plan
   // through checkout; the licence keeps its key.
   upgrade: (data: { license_id: string; plan_id: string }) => post<{ url: string }>("/portal/licenses/upgrade", data),
+  // Which emails the customer wants, per product.
+  emailPreferences: () =>
+    get<{ products: { product_id: string; product: string; news: string; reminders: string }[] }>(
+      "/portal/email-preferences",
+    ),
+  setEmailPreference: (data: { product_id: string; category: "news" | "reminders"; state: "yes" | "no" }) =>
+    put<{ state: string }>("/portal/email-preferences", data),
 }
 
 export interface SubscriptionTerms {
@@ -660,6 +733,18 @@ export const admin = {
     }>("/admin/settings"),
   updateSettings: (settings: Record<string, string>) => put<{ status: string }>("/admin/settings", { settings }),
   sendTestEmail: (to?: string) => post<{ status: string }>("/admin/settings/test-email", to ? { to } : {}),
+  // Follow-up emails: the customer's Emails tab, a hand-send, and the
+  // operator's checks before switching one on.
+  getCustomerEmails: (userId: string) => get<CustomerEmails>(`/admin/users/${userId}/emails`),
+  sendFollowup: (
+    licenseId: string,
+    data: { kind: string; seat_id?: string; release_id?: string; confirm_override?: boolean },
+  ) => post<{ queued: boolean; followup: FollowupRecord }>(`/admin/licenses/${licenseId}/followups`, data),
+  followupReach: (kind: string) =>
+    get<{ kind: string; total: number; sample: string[]; audience: string }>(
+      `/admin/followups/reach?kind=${encodeURIComponent(kind)}`,
+    ),
+  sendFollowupTest: (kind: string) => post<{ status: string; to: string }>("/admin/followups/test", { kind }),
   clearSecretSetting: (key: string) => del<{ status: string; key: string }>(`/admin/settings/secrets/${key}`),
 
   // Email Templates

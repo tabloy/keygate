@@ -253,6 +253,11 @@ tags:
       or an admin session.
   - name: Webhooks
     description: Events Keygate posts to your webhook endpoints
+  - name: Email preferences
+    description: |
+      Which follow-up emails a person gets, per product: `news` (offers,
+      new versions) and `reminders` (setup and service nudges). Changed
+      from the link in each such email or from the portal.
 
 paths:
   /config:
@@ -298,6 +303,12 @@ paths:
                       attribution_url:
                         type: string
                         description: Link for the attribution notice. Required by the license.
+                      customer_email_notice:
+                        type: string
+                        description: |
+                          Set by an admin: tells customers which emails they may
+                          get and how to stop them. Shown on the sign-up page and
+                          beside the checkout's pay button. Absent when not set.
 
   /version:
     get:
@@ -1005,6 +1016,94 @@ paths:
         "503":
           description: "`STORAGE_DISABLED`: storage not configured on this server"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /email/unsubscribe:
+    get:
+      tags: [Email preferences]
+      summary: What an email's "turn these off" link covers
+      description: |
+        Public; the signed token is the credential. Changes nothing, as
+        mail scanners open links. `email` is masked. `state` is `""` when
+        the person never chose. `can_undo` is true only for a "no" this
+        link recorded; any other "no" is changed in the portal.
+      parameters:
+        - name: t
+          in: query
+          required: true
+          description: The signed token from the email's link. It never expires.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The link's address, product and category
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      email: { type: string, example: "b***@example.com" }
+                      product: { type: string }
+                      category: { type: string, enum: [news, reminders] }
+                      state: { type: string, enum: ["", "yes", "no"] }
+                      can_undo: { type: boolean }
+        "404":
+          description: "`INVALID_LINK`: the token is malformed or its signature does not match"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Email preferences]
+      summary: Turn those emails off, or back on
+      description: |
+        Public. Also the RFC 8058 one-click unsubscribe: the
+        `List-Unsubscribe` header of a follow-up email points here (https
+        sites only), and a mail app's form-encoded
+        `List-Unsubscribe=One-Click` POST records "no". A JSON body
+        `{"state": "yes"}` undoes a "no" this link recorded, restoring
+        the answer it replaced (`yes` only if the person had said yes;
+        otherwise no answer, `""`). The link never expires and can be
+        forwarded, so it never records a new yes: that takes the portal.
+        Sends `customer.email_preferences_changed` when the choice changed.
+      parameters:
+        - name: t
+          in: query
+          required: true
+          description: The signed token from the email's link. It never expires.
+          schema: { type: string }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                List-Unsubscribe: { type: string, enum: [One-Click] }
+          application/json:
+            schema:
+              type: object
+              properties:
+                state: { type: string, enum: ["yes", "no"], default: "no" }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      category: { type: string, enum: [news, reminders] }
+                      state: { type: string, enum: ["", "yes", "no"] }
+        "404":
+          description: "`INVALID_LINK`: the token is malformed or its signature does not match"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /invites/accept:
     post:
@@ -1981,6 +2080,82 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401":
           $ref: "#/components/responses/SessionRequired"
+
+  /portal/email-preferences:
+    get:
+      tags: [Portal, Email preferences]
+      summary: The signed-in customer's email choices
+      description: |
+        One row per product the customer holds a license for. `news` is
+        `""` until they choose (treated as no); `reminders` is `""` until
+        they choose (treated as yes).
+      security:
+        - CookieAuth: []
+      responses:
+        "200":
+          description: Choices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      products:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            product_id: { type: string, format: uuid }
+                            product: { type: string }
+                            news: { type: string, enum: ["", "yes", "no"] }
+                            reminders: { type: string, enum: ["", "yes", "no"] }
+        "401":
+          $ref: "#/components/responses/SessionRequired"
+    put:
+      tags: [Portal, Email preferences]
+      summary: Change one email choice
+      description: |
+        Only for a product the customer holds a license for. Sends
+        `customer.email_preferences_changed` when the choice changed.
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, category, state]
+              properties:
+                product_id: { type: string, format: uuid }
+                category: { type: string, enum: [news, reminders] }
+                state: { type: string, enum: ["yes", "no"] }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      product_id: { type: string, format: uuid }
+                      category: { type: string }
+                      state: { type: string }
+        "400":
+          description: "`BAD_REQUEST`: a field is missing or not one of the listed values"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/SessionRequired"
+        "404":
+          description: "`NOT_FOUND`: the customer holds no license for that product"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /portal/plans:
     get:
@@ -3524,6 +3699,87 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
           description: "`LICENSE_KEY_UNAVAILABLE`: the stored key could not be decrypted"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /admin/licenses/{id}/followups:
+    post:
+      tags: [Admin Licenses]
+      summary: Send a follow-up email by hand
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Queues one follow-up email for the
+        license, whether or not that email's automatic switch is on, and
+        writes it to the audit log. It is checked again when sent and
+        dropped if it no longer applies (address changed, invite accepted,
+        release withdrawn, or the person said no since).
+
+        `kind` is one of `followup_not_installed`, `followup_went_quiet`,
+        `followup_invite_pending` (needs `seat_id`),
+        `activation_limit_reached`, `news_upgrade`, `news_winback`,
+        `news_release` (needs `release_id`).
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string }
+                seat_id: { type: string, format: uuid }
+                release_id: { type: string, format: uuid }
+                confirm_override:
+                  type: boolean
+                  description: |
+                    Send although the person turned these emails off.
+                    Sending marketing after an unsubscribe can break spam
+                    laws; the send is recorded as an override.
+      responses:
+        "200":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      queued: { type: boolean, enum: [true] }
+                      followup:
+                        type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          kind: { type: string }
+                          email: { type: string }
+                          manual: { type: boolean }
+                          override: { type: boolean }
+                          status: { type: string, enum: [queued, sent, dropped, failed] }
+                          created_at: { type: string, format: date-time }
+        "400":
+          description: "`BAD_REQUEST`: no `kind`, or not one of the listed ones"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: |
+            - `OPTED_OUT`: the person turned these emails off; resend with `confirm_override`
+            - `NEEDS_CONSENT`: win-back goes only to people who said yes to news
+            - `NOT_APPLICABLE`: the email does not apply to this license now
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`EMAIL_NOT_CONFIGURED`: no mail can be sent from this server"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /admin/licenses/{id}/refund:
@@ -6167,6 +6423,163 @@ webhooks:
         "200":
           $ref: "#/components/responses/WebhookAck"
 
+  license.not_activated:
+    post:
+      tags: [Webhooks]
+      summary: A license was never installed
+      description: |
+        Sent once for each day count in the "Never installed" follow-up's
+        setting (default 3 and 10 days after issue) while a license that
+        can be installed has no activation. Sent whether or not the email
+        is switched on, so you can mail from your own tool instead.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        at: { type: string, format: date-time }
+                        days: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  activation.went_quiet:
+    post:
+      tags: [Webhooks]
+      summary: Every installation stopped checking in
+      description: |
+        Sent once per quiet spell when none of a license's devices has
+        checked in for `quiet_days` (at least the plan's token lifetime plus
+        7 days). Floating licenses are not covered.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        at: { type: string, format: date-time }
+                        quiet_days: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  activation.limit_reached:
+    post:
+      tags: [Webhooks]
+      summary: An activation was refused at the limit
+      description: |
+        Sent when an activation is refused with `ACTIVATION_LIMIT`, at most
+        once a week per license.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        max: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  seat.invite_pending:
+    post:
+      tags: [Webhooks]
+      summary: A seat invite is still not accepted
+      description: |
+        Sent once, `days` after the invite (default 5), if the invite is
+        still open.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string, description: The invitee }
+                        at: { type: string, format: date-time }
+                        seat_id: { type: string, format: uuid }
+                        days: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  customer.email_preferences_changed:
+    post:
+      tags: [Webhooks]
+      summary: A person changed which emails they get
+      description: |
+        Sent when a person turns news or reminder emails off or on, from an
+        email's link (`source: unsubscribe`) or the portal (`source: portal`).
+        Use it to keep a mailing list in step.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        email: { type: string }
+                        category: { type: string, enum: [news, reminders] }
+                        state:
+                          type: string
+                          enum: ["", "yes", "no"]
+                          description: '`""`: an unsubscribe was undone and the person had made no choice before'
+                        source: { type: string, enum: [unsubscribe, portal] }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
   webhook.test:
     post:
       tags: [Webhooks]
@@ -7086,6 +7499,11 @@ components:
         - release.published
         - release.yanked
         - release.unyanked
+        - license.not_activated
+        - activation.went_quiet
+        - activation.limit_reached
+        - seat.invite_pending
+        - customer.email_preferences_changed
 
     WebhookPayload:
       type: object

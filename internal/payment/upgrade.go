@@ -306,7 +306,7 @@ func (h *StripeHandler) StartUpgrade(c *gin.Context) {
 			params.SubscriptionData = &stripe.CheckoutSessionSubscriptionDataParams{Metadata: tags}
 		}
 		params.Context = sctx
-		sess, err := session.New(params)
+		sess, err := newCheckoutSession(sctx, h.Store, params)
 		if err != nil {
 			return fmt.Errorf("create checkout session: %w", err)
 		}

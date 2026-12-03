@@ -185,9 +185,20 @@ var cfHTTPClient = &http.Client{Timeout: 30 * time.Second}
 // Service REST API. It runs over 443, so it works where a host blocks
 // outbound SMTP ports.
 func (s *EmailService) sendCloudflare(ctx context.Context, cfg resolvedConfig, to, subject, html, text string) error {
-	body, err := json.Marshal(map[string]string{
+	return s.sendCloudflareWithHeaders(ctx, cfg, to, subject, html, text, nil)
+}
+
+// sendCloudflareWithHeaders passes extra headers in the API's "headers"
+// object. Cloudflare allows List-Unsubscribe (https only) and
+// List-Unsubscribe-Post; a header it does not allow fails the send.
+func (s *EmailService) sendCloudflareWithHeaders(ctx context.Context, cfg resolvedConfig, to, subject, html, text string, headers map[string]string) error {
+	payload := map[string]any{
 		"from": cfg.from, "to": to, "subject": subject, "html": html, "text": text,
-	})
+	}
+	if len(headers) > 0 {
+		payload["headers"] = headers
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("cloudflare: marshal: %w", err)
 	}

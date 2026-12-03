@@ -4769,6 +4769,23 @@ func init() {
 		settingsWritable[key] = true
 		settingsEnum[key] = []string{"true", "false"}
 	}
+	// Follow-up emails: each automatic one's switch (off unless "true"),
+	// its days, every follow-up's template, and the news settings.
+	for _, kind := range model.AutoFollowupKinds {
+		key := service.FollowupSettingPrefix + kind
+		settingsWritable[key] = true
+		settingsEnum[key] = []string{"true", "false"}
+	}
+	for _, kind := range service.FollowupDaysKinds {
+		settingsWritable[service.FollowupDaysSetting(kind)] = true
+	}
+	for _, kind := range model.FollowupKinds {
+		settingsWritable["email_template_"+kind] = true
+	}
+	settingsWritable[service.SettingNewsAudience] = true
+	settingsEnum[service.SettingNewsAudience] = []string{"consented", "customers"}
+	settingsWritable[service.SettingNewsPerRun] = true
+	settingsWritable[service.SettingCustomerEmailNotice] = true
 }
 
 // settingsSecret lists keys that can be written but never read back.
@@ -4810,6 +4827,8 @@ var settingsServerOwned = map[string]bool{
 	"stripe_webhook_secret_previous_until": true,
 	"stripe_webhook_retire_endpoint_id":    true,
 	"setup_complete":                       true,
+	// Signs unsubscribe links (follow-up emails); generated once.
+	"email_unsubscribe_signing_key": true,
 }
 
 func (h *AdminHandler) GetSettings(c *gin.Context) {
@@ -5022,6 +5041,36 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 			return
 		}
 		writes[service.ReminderDaysSetting] = service.FormatReminderDays(days)
+	}
+	for _, kind := range service.FollowupDaysKinds {
+		key := service.FollowupDaysSetting(kind)
+		v, ok := writes[key]
+		if !ok {
+			continue
+		}
+		days, err := service.ParseFollowupDays(kind, v)
+		if err != nil {
+			response.BadRequest(c, key+": "+err.Error())
+			return
+		}
+		writes[key] = service.FormatReminderDays(days)
+	}
+	if v, ok := writes[service.SettingNewsPerRun]; ok {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n < 1 || n > 100000 {
+			response.BadRequest(c, service.SettingNewsPerRun+" must be a whole number from 1 to 100000")
+			return
+		}
+		writes[service.SettingNewsPerRun] = strconv.Itoa(n)
+	}
+	if v, ok := writes[service.SettingCustomerEmailNotice]; ok {
+		v = strings.TrimSpace(v)
+		// Stripe Checkout refuses longer custom text.
+		if len([]rune(v)) > service.MaxCustomerEmailNotice {
+			response.BadRequest(c, fmt.Sprintf("the customer email notice is limited to %d characters", service.MaxCustomerEmailNotice))
+			return
+		}
+		writes[service.SettingCustomerEmailNotice] = v
 	}
 
 	// A custom email template that does not parse is not rejected by

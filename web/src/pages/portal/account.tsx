@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { type TranslationKeys, useI18n } from "@/i18n"
 import { portal } from "@/lib/api"
 import { formatLicenseExpiry, statusColor } from "@/lib/utils"
+import { EmailPreferencesCard } from "@/pages/portal/email-preferences-card"
 
 export default function PortalAccountPage() {
   const { t } = useI18n()
@@ -191,6 +192,8 @@ export default function PortalAccountPage() {
           )}
         </CardContent>
       </Card>
+
+      <EmailPreferencesCard />
     </div>
   )
 }

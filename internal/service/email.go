@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"html"
@@ -15,10 +16,12 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/tabloy/keygate/internal/branding"
+	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/store"
 )
 
@@ -204,7 +207,7 @@ func (s *EmailService) getTemplate(key, defaultTmpl string) string {
 
 // DefaultTemplates returns all default email templates keyed by their setting suffix.
 func DefaultTemplates() map[string]string {
-	return map[string]string{
+	out := map[string]string{
 		"license_created":   tmplLicenseCreated,
 		"license_expiring":  tmplLicenseExpiring,
 		"updates_ending":    tmplUpdatesEnding,
@@ -216,6 +219,10 @@ func DefaultTemplates() map[string]string {
 		"admin_invite":      tmplAdminInvite,
 		"payment_failed":    tmplPaymentFailed,
 	}
+	for k, v := range followupTemplates() {
+		out[k] = v
+	}
+	return out
 }
 
 func (s *EmailService) Send(to, subject, htmlBody string) error {
@@ -243,10 +250,16 @@ func (s *EmailService) Send(to, subject, htmlBody string) error {
 // so a caller that has claimed a queue row never mistakes "could not
 // send" for "sent".
 func (s *EmailService) sendResolved(cfg resolvedConfig, to, subject, htmlBody string) error {
+	return s.sendResolvedWithHeaders(cfg, to, subject, htmlBody, nil)
+}
+
+// sendResolvedWithHeaders is sendResolved for a mail that carries extra
+// headers (a follow-up's List-Unsubscribe).
+func (s *EmailService) sendResolvedWithHeaders(cfg resolvedConfig, to, subject, htmlBody string, headers map[string]string) error {
 	// Attribution footer (AGPL v3 Section 7b — see NOTICE).
 	htmlBody = withAttribution(htmlBody)
 
-	err := s.deliver(cfg, to, subject, htmlBody)
+	err := s.deliverWithHeaders(cfg, to, subject, htmlBody, headers)
 	if err != nil {
 		// Only a 429/5xx/network hiccup is worth an immediate retry.
 		// A terminal bounce or a credential/config error will not be
@@ -258,7 +271,7 @@ func (s *EmailService) sendResolved(cfg resolvedConfig, to, subject, htmlBody st
 		}
 		s.logger.Warn("email send failed, retrying", "to", to, "error", err)
 		time.Sleep(3 * time.Second)
-		if err = s.deliver(cfg, to, subject, htmlBody); err != nil {
+		if err = s.deliverWithHeaders(cfg, to, subject, htmlBody, headers); err != nil {
 			s.logger.Error("email send failed after retry", "to", to, "error", err)
 			return fmt.Errorf("email send: %w", err)
 		}
@@ -276,22 +289,46 @@ func (s *EmailService) sendResolved(cfg resolvedConfig, to, subject, htmlBody st
 // line break in one must not start a header of its own; and a header
 // carries only ASCII, so the rest is encoded (RFC 2047).
 func (s *EmailService) deliver(cfg resolvedConfig, to, subject, htmlBody string) error {
+	return s.deliverWithHeaders(cfg, to, subject, htmlBody, nil)
+}
+
+// deliverWithHeaders is deliver with extra headers. Each name and value
+// must be one line, as validateSMTPLine checks, or the mail is refused
+// rather than sent with a header that could start another.
+func (s *EmailService) deliverWithHeaders(cfg resolvedConfig, to, subject, htmlBody string, headers map[string]string) error {
 	subject = subjectLine.Replace(subject)
+	names := make([]string, 0, len(headers))
+	for k, v := range headers {
+		if err := validateSMTPLine(k); err != nil {
+			return err
+		}
+		if err := validateSMTPLine(v); err != nil {
+			return err
+		}
+		names = append(names, k)
+	}
+	sort.Strings(names)
 	switch cfg.provider {
 	case "cloudflare":
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		return s.sendCloudflare(ctx, cfg, to, subject, htmlBody, htmlToText(htmlBody))
+		return s.sendCloudflareWithHeaders(ctx, cfg, to, subject, htmlBody, htmlToText(htmlBody), headers)
 	default:
-		msg := []byte(strings.Join([]string{
+		lines := []string{
 			"From: " + cfg.from,
 			"To: " + to,
 			"Subject: " + mime.QEncoding.Encode("utf-8", subject),
+		}
+		for _, k := range names {
+			lines = append(lines, k+": "+headers[k])
+		}
+		lines = append(lines,
 			"MIME-Version: 1.0",
 			"Content-Type: text/html; charset=UTF-8",
 			"",
 			htmlBody,
-		}, "\r\n"))
+		)
+		msg := []byte(strings.Join(lines, "\r\n"))
 		return s.sendSMTP(cfg, cfg.addr(), to, msg)
 	}
 }
@@ -1111,7 +1148,21 @@ func (s *EmailService) processQueue(ctx context.Context, db *store.Store) {
 			db.MarkEmailFailedPermanent(ctx, e.ID, e.ClaimToken, "license is no longer in this past-due episode")
 			continue
 		}
-		if err := s.sendResolved(cfg, e.ToAddr, e.Subject, e.Body); err != nil {
+		if e.FollowupID != "" {
+			// A follow-up is checked again just before it goes: the
+			// customer may have installed, unsubscribed or come back
+			// since it was queued.
+			due, reason, err := s.followupStillDue(ctx, db, e.FollowupID)
+			if err != nil {
+				s.logger.Warn("email queue: could not check a follow-up; leaving it for later", "email_id", e.ID, "error", err)
+				continue
+			}
+			if !due {
+				db.DropQueuedFollowup(ctx, e.ID, e.ClaimToken, reason)
+				continue
+			}
+		}
+		if err := s.sendResolvedWithHeaders(cfg, e.ToAddr, e.Subject, e.Body, e.Headers); err != nil {
 			switch {
 			case isPermanent(err):
 				// Terminal bounce: retrying just re-delivers to a bad
@@ -1133,6 +1184,35 @@ func (s *EmailService) processQueue(ctx context.Context, db *store.Store) {
 			db.MarkEmailSent(ctx, e.ID, e.ClaimToken)
 		}
 	}
+}
+
+// followupStillDue loads the follow-up a queued mail belongs to and
+// asks whether it should still go. A record that has vanished is not
+// sent.
+func (s *EmailService) followupStillDue(ctx context.Context, db *store.Store, id string) (bool, string, error) {
+	f, err := db.GetFollowup(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "the follow-up record no longer exists", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if !f.Manual {
+		// An admin who turns an email off stops what is already queued,
+		// and a nudge held up (a mail outage) goes stale rather than out
+		// days late.
+		on := followupSwitchOn(ctx, db, s.logger, f.Kind)
+		if f.Kind == model.FollowupLimitReached {
+			on = s.NotifyEnabled(f.Kind)
+		}
+		if !on {
+			return false, "the email was turned off", nil
+		}
+		if time.Since(f.CreatedAt) > FollowupFreshness {
+			return false, "queued too long ago", nil
+		}
+	}
+	return db.FollowupStillDue(ctx, f)
 }
 
 // renderEmail renders the admin's custom template for key, falling back to
@@ -1172,6 +1252,7 @@ var templateSample = map[string]any{
 	"Pct": 80, "Inviter": "a@example.com", "InviteURL": "https://example.com/i", "Reason": "reason",
 	"DaysLeft": 3, "IsTrial": true, "FallbackPlan": "Free", "DownloadURL": "https://example.com/d", "SiteName": "Site",
 	"PortalURL": "https://example.com/portal", "Role": "admin", "LoginURL": "https://example.com/login",
+	"Days": 10, "Version": "1.2.3", "InvitedAt": "2026-01-01", "UnsubscribeURL": "https://example.com/email-preferences?t=x",
 }
 
 // ValidateTemplate reports whether a custom template both parses and

@@ -1119,6 +1119,13 @@ const (
 	EventReleasePublished        = "release.published"
 	EventReleaseYanked           = "release.yanked"
 	EventReleaseUnyanked         = "release.unyanked"
+	// Follow-up events: sent whether or not the matching email is
+	// switched on, so an install can drive its own mailing tool.
+	EventLicenseNotActivated     = "license.not_activated"
+	EventActivationWentQuiet     = "activation.went_quiet"
+	EventActivationLimitReached  = "activation.limit_reached"
+	EventSeatInvitePending       = "seat.invite_pending"
+	EventEmailPreferencesChanged = "customer.email_preferences_changed"
 )
 
 // WebhookEvents is every event a webhook can subscribe to. Delivery
@@ -1132,6 +1139,8 @@ var WebhookEvents = []string{
 	EventLicenseRevoked, EventLicensePaymentFailed, EventLicensePaymentRecovered,
 	EventLicenseQuantityChanged, EventQuotaWarning, EventQuotaExceeded,
 	EventSeatAdded, EventSeatRemoved, EventPlanChanged, EventReleasePublished, EventReleaseYanked, EventReleaseUnyanked,
+	EventLicenseNotActivated, EventActivationWentQuiet, EventActivationLimitReached, EventSeatInvitePending,
+	EventEmailPreferencesChanged,
 }
 
 // IsValidWebhookEvent reports whether e is in WebhookEvents.
