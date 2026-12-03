@@ -261,6 +261,12 @@ func (h *AdminHandler) SendCustomerFollowup(c *gin.Context) {
 //
 //	GET /api/v1/admin/followups/reach?kind=
 func (h *AdminHandler) GetFollowupReach(c *gin.Context) {
+	// Counts and lists customers of every product: not for a key bound
+	// to one product.
+	if _, scoped := boundKeyProduct(c); scoped {
+		response.Forbidden(c, "not available to a product-bound API key")
+		return
+	}
 	if h.Expiry == nil {
 		response.Internal(c, errors.New("follow-ups are not available"))
 		return
@@ -288,6 +294,10 @@ func (h *AdminHandler) GetFollowupReach(c *gin.Context) {
 //
 //	POST /api/v1/admin/followups/test {kind}
 func (h *AdminHandler) SendFollowupTest(c *gin.Context) {
+	if _, scoped := boundKeyProduct(c); scoped {
+		response.Forbidden(c, "not available to a product-bound API key")
+		return
+	}
 	var req struct {
 		Kind string `json:"kind" binding:"required"`
 	}

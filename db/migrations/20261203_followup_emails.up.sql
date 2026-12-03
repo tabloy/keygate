@@ -106,17 +106,18 @@ WHERE l.marketing_consent AND btrim(l.email) <> ''
 ORDER BY lower(btrim(l.email)), l.product_id, l.marketing_consent_at DESC NULLS LAST
 ON CONFLICT DO NOTHING;
 
--- An address change carries the person's answers to the new address,
--- whichever writer changes it (Stripe customer update, admin, an older
--- replica). The old address keeps its rows: another licence may still
--- use it.
+-- An address change carries the person's "no" answers to the new
+-- address, whichever writer changes it (Stripe customer update, admin,
+-- an older replica). Never a "yes": the new address may belong to
+-- someone else, who has to say yes themselves. The old address keeps
+-- its rows: another licence may still use it.
 CREATE OR REPLACE FUNCTION keygate_copy_email_preferences() RETURNS trigger AS $$
 BEGIN
     IF lower(btrim(NEW.email)) <> lower(btrim(OLD.email)) AND btrim(NEW.email) <> '' THEN
         INSERT INTO email_preferences (email, product_id, category, state, source, set_at)
         SELECT lower(btrim(NEW.email)), product_id, category, state, 'email_change', now()
         FROM email_preferences
-        WHERE email = lower(btrim(OLD.email)) AND product_id = NEW.product_id
+        WHERE email = lower(btrim(OLD.email)) AND product_id = NEW.product_id AND state = 'no'
         ON CONFLICT DO NOTHING;
     END IF;
     RETURN NEW;

@@ -258,3 +258,48 @@ func TestCustomerEmailsShape(t *testing.T) {
 		}
 	}
 }
+
+// A key bound to one product must not see other products' customers.
+func TestFollowupReachRefusesBoundKey(t *testing.T) {
+	s := scratchStore(t)
+	h := &AdminHandler{Store: s}
+	bound := map[string]any{"api_key": &model.APIKey{ProductID: "some-product"}}
+	if w := runJSON(t, http.MethodGet, "/admin/followups/reach?kind=news_release", "", bound, h.GetFollowupReach); w.Code != http.StatusForbidden {
+		t.Fatalf("reach with a bound key: %d, want 403", w.Code)
+	}
+	if w := runJSON(t, http.MethodPost, "/admin/followups/test", `{"kind":"news_release"}`, bound, h.SendFollowupTest); w.Code != http.StatusForbidden {
+		t.Fatalf("test send with a bound key: %d, want 403", w.Code)
+	}
+}
+
+// An address change carries a "no" to the new address, never a "yes".
+func TestEmailChangeCarriesOnlyNo(t *testing.T) {
+	s := scratchStore(t)
+	ctx := context.Background()
+	product := &model.Product{Name: "Move App", Slug: "move-app", Type: "desktop"}
+	if err := s.CreateProduct(ctx, product); err != nil {
+		t.Fatal(err)
+	}
+	plan := &model.Plan{ProductID: product.ID, Name: "P", Slug: "p", LicenseType: "subscription", LicenseModel: "standard"}
+	if err := s.CreatePlan(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	lic := &model.License{ProductID: product.ID, PlanID: plan.ID, Email: "old@example.com", LicenseKey: "KEY-move-1", Status: model.StatusActive}
+	if err := s.CreateLicense(ctx, lic); err != nil {
+		t.Fatal(err)
+	}
+	for cat, state := range map[string]string{model.EmailCategoryNews: "yes", model.EmailCategoryReminders: "no"} {
+		if _, err := s.SetEmailPreference(ctx, "old@example.com", product.ID, cat, state, "portal"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.NewRaw("UPDATE licenses SET email = 'new@example.com' WHERE id = ?", lic.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.GetEmailPreference(ctx, "new@example.com", product.ID, model.EmailCategoryNews); p != nil {
+		t.Fatalf("news yes carried to the new address: %+v", p)
+	}
+	if p, _ := s.GetEmailPreference(ctx, "new@example.com", product.ID, model.EmailCategoryReminders); p == nil || p.State != "no" {
+		t.Fatalf("reminders no not carried: %+v", p)
+	}
+}
