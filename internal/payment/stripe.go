@@ -178,7 +178,7 @@ func (h *StripeHandler) CheckoutByPlan(c *gin.Context) {
 		metaLicenseType: plan.LicenseType,
 	}
 
-	s, err := session.New(params)
+	s, err := newCheckoutSession(c, h.Store, params)
 	if err != nil {
 		slog.Error("stripe: failed to create checkout session", "plan_id", plan.ID, "price_id", plan.StripePriceID, "error", err)
 		c.String(http.StatusInternalServerError, "checkout unavailable")
@@ -2967,7 +2967,7 @@ func (h *StripeHandler) RenewUpdates(c *gin.Context) {
 	params.PaymentIntentData = &stripe.CheckoutSessionPaymentIntentDataParams{
 		Metadata: map[string]string{metaKind: kindRenewal, metaLicenseID: lic.ID},
 	}
-	sess, err := session.New(params)
+	sess, err := newCheckoutSession(c, h.Store, params)
 	if err != nil {
 		slog.Error("stripe renewal: failed to create checkout session", "license_id", lic.ID, "error", err)
 		response.Internal(c, err)

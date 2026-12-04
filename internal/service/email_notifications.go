@@ -42,6 +42,9 @@ var ToggleableEmails = []string{
 	// Usage and account
 	"quota_warning",
 	"welcome",
+	// An installation refused at the licence's device limit (follow-up
+	// emails): a system email, on unless turned off, like welcome.
+	"activation_limit_reached",
 }
 
 // NotifySettingKey is the setting that holds kind's on/off switch.

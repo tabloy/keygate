@@ -245,6 +245,19 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 
 	h.mailSelfSignupLicense(c, l, plan)
 
+	// The answer to the plan's consent box, kept per person for the
+	// news emails: a tick is a yes, an unticked box a no (a plan that
+	// does not ask records nothing). Best effort: the licence is made.
+	if plan.SignupConsentText != "" {
+		state := "no"
+		if l.MarketingConsent {
+			state = "yes"
+		}
+		if _, err := h.Store.SetEmailPreference(c, email, plan.ProductID, model.EmailCategoryNews, state, "signup"); err != nil {
+			slog.Warn("self sign-up: email preference not recorded", "license_id", l.ID, "error", err)
+		}
+	}
+
 	changes := map[string]any{
 		"email": email, "plan_id": plan.ID, "marketing_consent": l.MarketingConsent,
 	}

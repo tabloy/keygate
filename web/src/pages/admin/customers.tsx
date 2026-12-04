@@ -21,6 +21,7 @@ import { type TranslationKeys, useI18n } from "@/i18n"
 import type { UserDetail } from "@/lib/api"
 import { admin } from "@/lib/api"
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
+import CustomerEmailsTab from "@/pages/admin/customer-emails"
 
 export default function CustomersPage() {
   const { t } = useI18n()
@@ -172,6 +173,7 @@ function CustomerDetailDialog({
                 <TabsTrigger value="licenses">{t("customers.licenses")}</TabsTrigger>
                 <TabsTrigger value="subscriptions">{t("customers.subscriptions")}</TabsTrigger>
                 <TabsTrigger value="activity">{t("customers.activity")}</TabsTrigger>
+                <TabsTrigger value="emails">{t("customers.emails")}</TabsTrigger>
               </TabsList>
 
               {/* Overview Tab */}
@@ -417,6 +419,10 @@ function CustomerDetailDialog({
                     ))}
                   </div>
                 )}
+              </TabsContent>
+              {/* Emails Tab: follow-up emails sent by hand, choices, history */}
+              <TabsContent value="emails" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+                {userId && <CustomerEmailsTab userId={userId} />}
               </TabsContent>
             </Tabs>
           )}

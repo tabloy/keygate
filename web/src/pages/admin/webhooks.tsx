@@ -83,6 +83,12 @@ const WEBHOOK_EVENTS = [
   "release.published",
   "release.yanked",
   "release.unyanked",
+  // Follow-up events: fired whether or not the matching email is on.
+  "license.not_activated",
+  "activation.went_quiet",
+  "activation.limit_reached",
+  "seat.invite_pending",
+  "customer.email_preferences_changed",
 ]
 
 export default function WebhooksPage() {

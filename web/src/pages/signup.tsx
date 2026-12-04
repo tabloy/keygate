@@ -15,7 +15,7 @@ import { type SignupInfo, signup } from "@/lib/api"
 export default function SignupPage() {
   const { t } = useI18n()
   const { checkoutId = "" } = useParams()
-  const { site_name, logo_url, attribution_text, attribution_url } = useSiteConfig()
+  const { site_name, logo_url, attribution_text, attribution_url, customer_email_notice } = useSiteConfig()
   const { refetch } = useAuth()
 
   const [info, setInfo] = useState<SignupInfo | null>(null)
@@ -131,6 +131,9 @@ export default function SignupPage() {
                   autoFocus
                 />
               </div>
+              {customer_email_notice && (
+                <p className="text-xs text-muted-foreground whitespace-pre-line">{customer_email_notice}</p>
+              )}
               {info.consent_text && (
                 <label className="flex items-start gap-2 text-sm text-muted-foreground">
                   <input

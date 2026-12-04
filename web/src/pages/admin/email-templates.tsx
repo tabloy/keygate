@@ -53,6 +53,36 @@ const TEMPLATE_META: Record<string, { label: string; variables: string[]; fallba
     variables: ["Product", "Inviter", "InviteURL", "DownloadURL", "SiteName", "PortalURL"],
   },
   payment_failed: { label: "Payment Failed", variables: ["Product", "SiteName", "PortalURL"] },
+  // Follow-up emails. UnsubscribeURL turns that kind of email off; keep
+  // it in news and reminder emails (the law expects an opt-out in each).
+  followup_not_installed: {
+    label: "Follow-up: Never Installed",
+    variables: ["Product", "Plan", "Days", "DownloadURL", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
+  followup_went_quiet: {
+    label: "Follow-up: Went Quiet",
+    variables: ["Product", "Plan", "Days", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
+  followup_invite_pending: {
+    label: "Follow-up: Invite Not Accepted",
+    variables: ["Product", "Inviter", "InvitedAt", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
+  activation_limit_reached: {
+    label: "Installation Limit Reached",
+    variables: ["Product", "Plan", "SiteName", "PortalURL"],
+  },
+  news_upgrade: {
+    label: "News: Upgrade From Free",
+    variables: ["Product", "Plan", "Days", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
+  news_winback: {
+    label: "News: Win-back",
+    variables: ["Product", "Plan", "Days", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
+  news_release: {
+    label: "News: New Version",
+    variables: ["Product", "Version", "DownloadURL", "UnsubscribeURL", "SiteName", "PortalURL"],
+  },
 }
 
 const PREVIEW_DATA: Record<string, string> = {
@@ -75,6 +105,10 @@ const PREVIEW_DATA: Record<string, string> = {
   InviteURL: "https://licenses.example.com/accept-invite?token=…",
   SiteName: "Acme Licensing",
   PortalURL: "https://licenses.example.com/portal",
+  Days: "10",
+  Version: "2.4.0",
+  InvitedAt: "2026-06-01",
+  UnsubscribeURL: "https://licenses.example.com/email-preferences?t=…",
 }
 
 // previewIsExact reports whether fillTemplate can follow every action in

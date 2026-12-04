@@ -11,6 +11,8 @@ interface SiteConfig {
   language: string
   attribution_text: string
   attribution_url: string
+  // Shown at sign-up and checkout: that the customer may get emails.
+  customer_email_notice: string
   loading: boolean
 }
 
@@ -22,6 +24,7 @@ const defaults: SiteConfig = {
   language: "",
   attribution_text: "Powered by Keygate",
   attribution_url: "https://keygate.app",
+  customer_email_notice: "",
   loading: true,
 }
 
@@ -49,6 +52,7 @@ export function SiteConfigProvider({ children }: { children: ReactNode }) {
       language: data?.language || "",
       attribution_text: data?.attribution_text || defaults.attribution_text,
       attribution_url: data?.attribution_url || defaults.attribution_url,
+      customer_email_notice: data?.customer_email_notice || "",
       loading: isPending,
     }),
     [data, isPending],
