@@ -23,6 +23,20 @@ func quotaRemaining(limit, used int64) int64 {
 	return max(limit-used, 0)
 }
 
+// quotaLimit reads a quota entitlement's limit. A value that is not a
+// whole number, or is negative, is an error, not a limit: 0 or less
+// means unlimited where the limit is enforced. The admin API has refused
+// such values since v0.1.6, but one stored before that (the field was
+// free text) or written straight to the database may still be there,
+// and it must not grant unlimited usage.
+func quotaLimit(e *model.Entitlement) (int64, error) {
+	n, err := strconv.ParseInt(e.Value, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("quota %q has value %q, which is not a whole number of 0 or more", e.Feature, e.Value)
+	}
+	return n, nil
+}
+
 // usageCounterReader is the one store read periodUsage needs.
 type usageCounterReader interface {
 	GetUsageCounter(ctx context.Context, licenseID, feature, period, periodKey string) (*model.UsageCounter, error)
@@ -95,7 +109,10 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		return nil, apperr.New(400, "NO_QUOTA", "no quota entitlement found for feature: "+in.Feature)
 	}
 
-	limit, _ := strconv.ParseInt(quota.Value, 10, 64)
+	limit, err := quotaLimit(quota)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
 	period := quota.QuotaPeriod
 	if period == "" {
 		period = "monthly"
@@ -232,7 +249,10 @@ func (s *UsageService) GetQuotaStatus(ctx context.Context, licenseKey, feature, 
 		return nil, apperr.NotFound("QUOTA", feature)
 	}
 
-	limit, _ := strconv.ParseInt(quota.Value, 10, 64)
+	limit, err := quotaLimit(quota)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
 	period := quota.QuotaPeriod
 	if period == "" {
 		period = "monthly"

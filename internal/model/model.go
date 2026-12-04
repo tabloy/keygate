@@ -1070,7 +1070,7 @@ func RenewedUpdatesUntil(current *time.Time, now time.Time, days int) time.Time 
 // rolling 24-hour window using it, so our sync job can call as
 // many times as it wants without double-counting.
 type MeteredBilling struct {
-	bun.BaseModel `bun:"table:metered_billing"`
+	bun.BaseModel `bun:"table:metered_events"`
 	ID            string `bun:",pk" json:"id"`
 	LicenseID     string `bun:",notnull" json:"license_id"`
 	Feature       string `bun:",notnull" json:"feature"`
@@ -1088,12 +1088,24 @@ type MeteredBilling struct {
 	Synced               bool       `bun:",notnull,default:false" json:"synced"`
 	SyncedAt             *time.Time `json:"synced_at,omitempty"`
 	ExternalID           string     `json:"external_id,omitempty"`
-	// Attempts counts the pushes to Stripe that failed. LastError
-	// records the most recent failure message so operators can debug
-	// stuck rows without tailing logs.
-	Attempts  int       `bun:",notnull,default:0" json:"attempts"`
-	LastError string    `bun:",notnull,default:''" json:"last_error,omitempty"`
-	CreatedAt time.Time `bun:",nullzero,default:now()" json:"created_at"`
+	// Attempts counts the pushes Stripe refused for this row itself; at
+	// the syncer's limit the row is no longer sent. A row given up on
+	// for another reason is set to the limit too. LastError records the
+	// most recent failure message so operators can debug stuck rows.
+	Attempts  int    `bun:",notnull,default:0" json:"attempts"`
+	LastError string `bun:",notnull,default:''" json:"last_error,omitempty"`
+	// NextAttemptAt: a row that failed is not sent again before then
+	// (nil: due now). UnknownSince: the first failure after which Stripe
+	// may have recorded the event anyway, counted from CreatedAt if
+	// earlier (rows from before the 20261204 migration are marked
+	// 'epoch'); see that migration.
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	UnknownSince  *time.Time `json:"unknown_since,omitempty"`
+	// IdempotencyGen picks the idempotency key the row is sent with: the
+	// identifier, or identifier-N after N pushes Stripe answered with a
+	// 5xx (which Stripe would otherwise replay for that key).
+	IdempotencyGen int       `bun:",notnull,default:0" json:"idempotency_gen"`
+	CreatedAt      time.Time `bun:",nullzero,default:now()" json:"created_at"`
 }
 
 // Webhook event constants

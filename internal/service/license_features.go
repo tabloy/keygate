@@ -62,12 +62,20 @@ func LicenseFeatures(ctx context.Context, st *store.Store, lic *model.License) (
 
 // featureValues is the feature map sent in verify answers and tokens:
 // bool and flag features as true/false, everything else as its string value.
+// A quota whose value is unreadable is left out, as the
+// entitlements check reports it off (see quotaLimit): a client reading
+// a feature's presence as granted must not get it online or offline.
 func featureValues(ents []*model.Entitlement) map[string]any {
 	m := make(map[string]any, len(ents))
 	for _, e := range ents {
-		if e.ValueType == "bool" || e.ValueType == "flag" {
+		switch {
+		case e.ValueType == "bool" || e.ValueType == "flag":
 			m[e.Feature] = featureEnabled(e)
-		} else {
+		case e.ValueType == "quota":
+			if _, err := quotaLimit(e); err == nil {
+				m[e.Feature] = e.Value
+			}
+		default:
 			m[e.Feature] = e.Value
 		}
 	}

@@ -5094,9 +5094,9 @@ func (h *AdminHandler) ClearSecretSetting(c *gin.Context) {
 
 // RunMeteredSync triggers one drain pass of the Stripe meter-event
 // queue on demand. Useful for operators who just attached an
-// entitlement to a Stripe meter and want to ship the backlog
-// immediately, and for end-to-end tests that don't want to wait
-// for the 5-minute loop.
+// entitlement to a Stripe meter, or fixed it, and want to ship the
+// backlog immediately, rows waiting out earlier failures included, and
+// for end-to-end tests that don't want to wait for the 5-minute loop.
 func (h *AdminHandler) RunMeteredSync(c *gin.Context) {
 	if h.Metered == nil {
 		response.Err(c, http.StatusServiceUnavailable, "METERED_SYNC_NOT_AVAILABLE",
@@ -5105,7 +5105,7 @@ func (h *AdminHandler) RunMeteredSync(c *gin.Context) {
 	}
 	// skipped: another pass, on this replica or another, is draining the
 	// queue now; it pushes what this one would have.
-	pushed, ran, err := h.Metered.TryRunOnce(c.Request.Context(), 200)
+	pushed, ran, err := h.Metered.TryRunNow(c.Request.Context(), 200)
 	if err != nil {
 		response.Internal(c, err)
 		return

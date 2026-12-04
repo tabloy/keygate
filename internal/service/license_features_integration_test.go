@@ -110,7 +110,7 @@ func TestAddonsReachVerifyTokenAndUsage(t *testing.T) {
 	// The addon raised the limit but billing still goes to the plan's
 	// Stripe meter: every recorded use is queued as a metered event.
 	var metered int64
-	if err := s.DB.NewRaw("SELECT COALESCE(SUM(quantity), 0) FROM metered_billing WHERE license_id = ? AND feature = 'api_calls'", lic.ID).Scan(ctx, &metered); err != nil {
+	if err := s.DB.NewRaw("SELECT COALESCE(SUM(quantity), 0) FROM metered_events WHERE license_id = ? AND feature = 'api_calls'", lic.ID).Scan(ctx, &metered); err != nil {
 		t.Fatalf("read metered events: %v", err)
 	}
 	if metered != 5 {
