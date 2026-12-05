@@ -648,33 +648,7 @@ func main() {
 		c.Next()
 	})
 
-	r.Use(func(c *gin.Context) {
-		if origin := c.GetHeader("Origin"); origin != "" {
-			if cfg.IsProduction() && origin != cfg.BaseURL {
-				if c.Request.Method == "OPTIONS" {
-					// Envelope, not an empty 403. A browser never
-					// reads a preflight body, but anything else that
-					// gets here does, and every other refusal in the
-					// API is shaped this way.
-					response.Err(c, http.StatusForbidden, "FORBIDDEN",
-						"origin not allowed")
-					c.Abort()
-					return
-				}
-				c.Next()
-				return
-			}
-			c.Header("Access-Control-Allow-Origin", origin)
-			c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type")
-			c.Header("Access-Control-Allow-Credentials", "true")
-			if c.Request.Method == "OPTIONS" {
-				c.AbortWithStatus(http.StatusNoContent)
-				return
-			}
-		}
-		c.Next()
-	})
+	r.Use(corsMiddleware(cfg))
 
 	// After the attribution, security and CORS headers, so a body refused
 	// as too large is answered with them like any other response (AGPL v3

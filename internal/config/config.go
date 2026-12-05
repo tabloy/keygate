@@ -319,6 +319,12 @@ func (c *Config) ValidateSecurityDefaults() (warnings []string, fatal []string) 
 		if !strings.HasPrefix(strings.ToLower(c.BaseURL), "https://") && !isLoopbackURL(c.BaseURL) {
 			warnings = append(warnings, "SECURITY: BASE_URL is not https — session cookies travel unprotected; put TLS in front of Keygate")
 		}
+		// Left at the default, it is not where anyone opens Keygate:
+		// links in emails point at it, and behind a proxy that rewrites
+		// Host the dashboard's writes are refused as cross-origin.
+		if isLoopbackURL(c.BaseURL) {
+			warnings = append(warnings, "BASE_URL points at this machine ("+c.BaseURL+"); set it to the address people open Keygate at")
+		}
 	}
 
 	if c.IsDevLoginAllowed() {
