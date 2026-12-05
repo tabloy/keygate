@@ -16,11 +16,15 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	texttemplate "text/template"
 	"time"
 	"unicode/utf8"
+
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/tabloy/keygate/internal/branding"
 	"github.com/tabloy/keygate/internal/store"
@@ -264,13 +268,39 @@ var emailTemplates = []emailTemplate{
 	staff("admin_invite", "account", tmplAdminInvite, "You've been added to {{.SiteName}}", "SiteName", "Inviter", "Role", "LoginURL"),
 }
 
-// requiredTemplateVars are variables a custom body must use, because
+// requiredTemplateVars are variables a custom body must show, because
 // the email is useless without them: a login-code email without the
 // code locks every customer out. Saving such a template is refused, and
 // a body that still renders without the value falls back to the
-// default when it is sent.
+// default when it is sent (see renderEmail).
 var requiredTemplateVars = map[string][]string{
 	"login_code": {"Code"},
+}
+
+// requiredTemplateLinks are URLs a custom body must give the reader, as
+// a link or as visible text: the 3-D Secure notice is the only way the
+// customer reaches the page that completes the payment. Checked as
+// requiredTemplateVars are.
+var requiredTemplateLinks = map[string][]string{
+	"payment_action_required": {"InvoiceURL"},
+}
+
+// missingRequired names the first required value (requiredTemplateVars,
+// requiredTemplateLinks) that the body rendered for key with data does
+// not give the reader, or "" when none is missing. An empty value (no
+// invoice link to give) requires nothing.
+func missingRequired(key, body string, data map[string]any) string {
+	for _, v := range requiredTemplateVars[key] {
+		if val := fmt.Sprint(data[v]); val != "" && !showsText(body, val) {
+			return v
+		}
+	}
+	for _, v := range requiredTemplateLinks[key] {
+		if val := fmt.Sprint(data[v]); val != "" && !linksTo(body, val) && !showsText(body, val) {
+			return v
+		}
+	}
+	return ""
 }
 
 func findEmailTemplate(key string) (emailTemplate, bool) {
@@ -393,7 +423,7 @@ func (s *EmailService) deliver(cfg resolvedConfig, to, subject, htmlBody string)
 		msg := []byte(strings.Join([]string{
 			"From: " + cfg.from,
 			"To: " + to,
-			"Subject: " + mime.QEncoding.Encode("utf-8", subject),
+			"Subject: " + foldEncodedWords(mime.QEncoding.Encode("utf-8", subject)),
 			"MIME-Version: 1.0",
 			"Content-Type: text/html; charset=UTF-8",
 			"",
@@ -401,6 +431,17 @@ func (s *EmailService) deliver(cfg resolvedConfig, to, subject, htmlBody string)
 		}, "\r\n"))
 		return s.sendSMTP(cfg, cfg.addr(), to, msg)
 	}
+}
+
+// foldEncodedWords puts each RFC 2047 encoded word of a header on a
+// line of its own (CRLF and a space, RFC 5322 folding). The encoder
+// splits a long text into words of at most 75 characters but keeps them
+// on one line, and a subject of many non-ASCII characters, each byte
+// encoded as three, would pass SMTP's 998-byte line limit and get the
+// mail refused. A reader unfolds the lines and drops the space between
+// encoded words, so the subject reads the same.
+func foldEncodedWords(header string) string {
+	return strings.ReplaceAll(header, "?= =?", "?=\r\n =?")
 }
 
 // sendOnce drives the SMTP conversation manually so we can negotiate
@@ -1039,16 +1080,10 @@ func (s *EmailService) SendWelcome(to, name string) {
 
 // RenderOTPCode builds the login-code email. A customised body that
 // does not show the code as readable text would lock the customer out,
-// so then the default is sent instead (saving such a template is refused
-// too, see ValidateTemplate).
+// so then the default is sent instead (see renderEmail; saving such a
+// template is refused too, see ValidateTemplate).
 func (s *EmailService) RenderOTPCode(code string) (subject, body string) {
-	data := s.templateData(map[string]any{"Code": code})
-	subject, body = s.render("login_code", data)
-	if !showsText(body, code) {
-		s.logger.Error("custom login code template does not show the code; sending the default", "template", "login_code")
-		body = renderTemplate(tmplLoginCode, data)
-	}
-	return subject, body
+	return s.render("login_code", s.templateData(map[string]any{"Code": code}))
 }
 
 // SendOTPCode renders and sends in the background: rendering reads
@@ -1089,21 +1124,24 @@ func (s *EmailService) RenderRenewalReminder(productName, renewalDate string) (s
 	}))
 }
 
-// RenderPaymentActionRequired asks the customer to authenticate a
-// payment (3-D Secure) on the hosted invoice page.
-func (s *EmailService) RenderPaymentActionRequired(productName, invoiceURL string) (subject, body string) {
-	return s.render("payment_action_required", s.templateData(map[string]any{
+// RenderPaymentActionRequired builds the 3DS/SCA notice: the only
+// mail that carries the link a customer needs to complete
+// authentication. Like the dunning ladder, the caller queues it
+// rather than sending it from the webhook handler directly - a mail
+// sent from there and lost to an SMTP hiccup would leave the customer
+// with no way to find that link again, and the subscription would go
+// past due and eventually get suspended with the customer never
+// having been told why. skip: the email is turned off, or the address
+// opted out.
+func (s *EmailService) RenderPaymentActionRequired(to, productName, invoiceURL string) (subject, body string, skip bool) {
+	if s.skipDisabled("payment_action_required", to) {
+		return "", "", true
+	}
+	subject, body = s.render("payment_action_required", s.templateData(map[string]any{
 		"Product":    productName,
 		"InvoiceURL": invoiceURL,
 	}))
-}
-
-func (s *EmailService) SendPaymentActionRequired(to, productName, invoiceURL string) {
-	if s.skipDisabled("payment_action_required", to) {
-		return
-	}
-	subject, body := s.RenderPaymentActionRequired(productName, invoiceURL)
-	s.sendAsync(to, subject, body)
+	return subject, body, false
 }
 
 // RenderTrialEnding builds Stripe's trial-will-end notice.
@@ -1237,7 +1275,14 @@ func (s *EmailService) renderEmail(key, defaultTmpl string, data any) string {
 	if src != defaultTmpl {
 		out, err := executeTemplate(src, data)
 		if err == nil {
-			return out
+			// A template stored before the check, or past it, that does
+			// not give the reader what the email is for.
+			m, _ := data.(map[string]any)
+			missing := missingRequired(key, out, m)
+			if missing == "" {
+				return out
+			}
+			err = fmt.Errorf("does not give the reader {{.%s}}", missing)
 		}
 		s.logger.Error("custom email template failed; sending the default", "template", key, "error", err)
 	}
@@ -1272,14 +1317,16 @@ var templateSample = map[string]any{
 // secretTemplateVars may appear in a body but never in a subject: a
 // subject is logged when the mail is sent and kept in the email queue
 // after the body is wiped (see MarkEmailSent), so a login code, license
-// key or invite token there would outlive the mail.
-var secretTemplateVars = map[string]bool{"Code": true, "LicenseKey": true, "InviteURL": true}
+// key, invite token or hosted-invoice link (which opens the invoice to
+// whoever holds it) there would outlive the mail.
+var secretTemplateVars = map[string]bool{"Code": true, "LicenseKey": true, "InviteURL": true, "InvoiceURL": true}
 
 // maxSubjectTemplate bounds a custom subject template, in characters.
 // maxSubjectRendered bounds what it renders to: a subject is one header
-// line, and a long one (a printf padding trick, or many multi-byte
-// characters once encoded) can pass SMTP's 998-byte line limit and get
-// the mail refused. A longer render falls back to the default subject.
+// line, kept readable in a mail client (a printf padding trick could
+// otherwise render thousands of characters). A longer render falls back
+// to the default subject. However long, the encoded line is folded at
+// send time (see foldEncodedWords), so it stays within SMTP's limits.
 const (
 	maxSubjectTemplate = 300
 	maxSubjectRendered = 200
@@ -1446,31 +1493,123 @@ func ValidateTemplate(key, src string) error {
 			return err
 		}
 	}
-	required := requiredTemplateVars[key]
-	if len(required) == 0 {
+	if len(requiredTemplateVars[key]) == 0 && len(requiredTemplateLinks[key]) == 0 {
 		return nil
 	}
 	sample, _ := sampleFor(key, false)
-	for _, v := range required {
-		sample[v] = "SENTINEL" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano(), 36))
+	sentinel := "SENTINEL" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano(), 36))
+	for _, v := range requiredTemplateVars[key] {
+		sample[v] = sentinel
+	}
+	for _, v := range requiredTemplateLinks[key] {
+		sample[v] = "https://example.com/" + sentinel
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, sample); err != nil {
 		return err
 	}
-	for _, v := range required {
-		if !showsText(buf.String(), fmt.Sprint(sample[v])) {
-			return fmt.Errorf("this email must show {{.%s}} as text the reader can see", v)
+	if v := missingRequired(key, buf.String(), sample); v != "" {
+		if slices.Contains(requiredTemplateLinks[key], v) {
+			return fmt.Errorf("this email must give the reader {{.%s}}, as a link or as text they can see", v)
 		}
+		return fmt.Errorf("this email must show {{.%s}} as text the reader can see", v)
 	}
 	return nil
 }
 
-// showsText reports whether value appears in the readable text of an
-// HTML body, not only inside a tag or attribute (a link the reader
-// cannot see, an image URL).
+// readable parses an HTML body as a mail client would and returns the
+// text a reader sees and the targets of its links. Text is that of the
+// document's text nodes, outside the elements a mail client does not
+// show as body text (head, title, script, style, template, noscript,
+// textarea, iframe, noembed, noframes) or strips (svg, math), and
+// outside elements explicitly hidden (see hiddenElement); attribute
+// values and comments are not text. Links are the href
+// attributes of HTML <a> elements, entities decoded.
+func readable(body string) (text string, hrefs []string) {
+	doc, err := xhtml.Parse(strings.NewReader(body))
+	if err != nil {
+		return "", nil
+	}
+	var sb strings.Builder
+	var walk func(n *xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		switch n.Type {
+		case xhtml.TextNode:
+			sb.WriteString(n.Data)
+			sb.WriteByte('\n')
+		case xhtml.ElementNode:
+			if hiddenElement(n) {
+				return
+			}
+			switch n.DataAtom {
+			case atom.Head, atom.Title, atom.Script, atom.Style, atom.Template, atom.Noscript, atom.Textarea,
+				atom.Iframe, atom.Noembed, atom.Noframes, atom.Svg, atom.Math:
+				return
+			case atom.A:
+				if n.Namespace != "" {
+					break
+				}
+				for _, a := range n.Attr {
+					if a.Namespace == "" && a.Key == "href" {
+						hrefs = append(hrefs, a.Val)
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return sb.String(), hrefs
+}
+
+// hiddenDeclarations are inline style declarations that hide an element
+// from the reader, as an email's preview text (preheader) is hidden.
+// mso-hide:all counts too: it hides from desktop Outlook, and the
+// fallback a bulletproof button gives Outlook in an <!--[if mso]>
+// comment never reaches it, as html/template drops every comment.
+var hiddenDeclarations = map[string]bool{
+	"display:none": true, "visibility:hidden": true, "opacity:0": true, "mso-hide:all": true,
+}
+
+// hiddenElement reports whether an element is explicitly hidden: the
+// hidden attribute, or an inline style declaring it hidden. Styles from
+// a <style> block or a class are not read; this guards against honest
+// mistakes, not a template written to hide what it must show.
+func hiddenElement(n *xhtml.Node) bool {
+	for _, a := range n.Attr {
+		if a.Namespace != "" {
+			continue
+		}
+		switch a.Key {
+		case "hidden":
+			return true
+		case "style":
+			for _, decl := range strings.Split(a.Val, ";") {
+				decl = strings.ToLower(strings.Join(strings.Fields(decl), ""))
+				decl = strings.TrimSuffix(decl, "!important")
+				if hiddenDeclarations[decl] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// showsText reports whether value appears in the text a reader sees in
+// an HTML body (see readable): not only in an attribute (a link's
+// target, an image URL, a title), a comment, or the head.
 func showsText(body, value string) bool {
-	return strings.Contains(htmlToText(body), value)
+	text, _ := readable(body)
+	return strings.Contains(text, value)
+}
+
+// linksTo reports whether an <a> link in body points at url.
+func linksTo(body, url string) bool {
+	_, hrefs := readable(body)
+	return slices.Contains(hrefs, url)
 }
 
 func renderTemplate(tmplStr string, data any) string {

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/idna"
 
@@ -477,7 +478,12 @@ func (s *WebhookService) DispatchWithLog(ctx context.Context, productID, event s
 		return nil
 	}
 
+	// One id per event, shared by every webhook it goes to. It is part of
+	// the stored payload, so retries and a manual resend (which replays
+	// the payload) carry it unchanged, while X-Keygate-Delivery is new on
+	// a resend: it is what a receiver dedupes on.
 	payload := map[string]any{
+		"id":        uuid.NewString(),
 		"event":     event,
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 		"data":      data,
@@ -518,6 +524,9 @@ func (s *WebhookService) DeliverTest(ctx context.Context, wh *model.Webhook) (*m
 		Status:    "pending",
 		NextRetry: s.inflightHoldOff(),
 		Payload: map[string]any{
+			// Shaped like a real event, id included, so a receiver
+			// that checks for it accepts the test.
+			"id":        uuid.NewString(),
 			"event":     "webhook.test",
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
 			"data": map[string]any{

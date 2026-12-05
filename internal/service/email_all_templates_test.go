@@ -27,18 +27,21 @@ func renderers(s *EmailService) map[string]func() (string, string) {
 		"seat_invite": func() (string, string) {
 			return s.RenderSeatInvite("App", "a@example.com", "https://x.example/accept?token=t", "https://d.example")
 		},
-		"trial_ending":            func() (string, string) { return s.RenderTrialEnding("App", "2026-01-01") },
-		"renewal_reminder":        func() (string, string) { return s.RenderRenewalReminder("App", "2026-01-01") },
-		"plan_changed":            func() (string, string) { return s.RenderPlanChanged("App", "Basic", "Pro") },
-		"subscription_canceled":   func() (string, string) { return s.RenderSubscriptionCanceled("App", true) },
-		"payment_failed":          func() (string, string) { return s.RenderPaymentFailed("App") },
-		"dunning_second":          func() (string, string) { return s.RenderDunningSecond("App") },
-		"dunning_final":           func() (string, string) { return s.RenderDunningFinal("App") },
-		"payment_action_required": func() (string, string) { return s.RenderPaymentActionRequired("App", "https://i.example/1") },
-		"payment_recovered":       func() (string, string) { return s.RenderPaymentRecovered("App") },
-		"welcome":                 func() (string, string) { return s.RenderWelcome("Alex") },
-		"login_code":              func() (string, string) { return s.RenderOTPCode("123456") },
-		"admin_invite":            func() (string, string) { return s.RenderAdminInvite("Acme", "a@example.com", "admin") },
+		"trial_ending":          func() (string, string) { return s.RenderTrialEnding("App", "2026-01-01") },
+		"renewal_reminder":      func() (string, string) { return s.RenderRenewalReminder("App", "2026-01-01") },
+		"plan_changed":          func() (string, string) { return s.RenderPlanChanged("App", "Basic", "Pro") },
+		"subscription_canceled": func() (string, string) { return s.RenderSubscriptionCanceled("App", true) },
+		"payment_failed":        func() (string, string) { return s.RenderPaymentFailed("App") },
+		"dunning_second":        func() (string, string) { return s.RenderDunningSecond("App") },
+		"dunning_final":         func() (string, string) { return s.RenderDunningFinal("App") },
+		"payment_action_required": func() (string, string) {
+			subject, body, _ := s.RenderPaymentActionRequired("a@example.com", "App", "https://i.example/1")
+			return subject, body
+		},
+		"payment_recovered": func() (string, string) { return s.RenderPaymentRecovered("App") },
+		"welcome":           func() (string, string) { return s.RenderWelcome("Alex") },
+		"login_code":        func() (string, string) { return s.RenderOTPCode("123456") },
+		"admin_invite":      func() (string, string) { return s.RenderAdminInvite("Acme", "a@example.com", "admin") },
 	}
 }
 
@@ -168,7 +171,11 @@ func TestFormerlyInlineEmailsAreUnchanged(t *testing.T) {
 <p>No action is needed if you'd like to continue.</p>
 </body></html>`)
 	const invoice = "https://invoice.stripe.com/i/acct_1AbC/test_YWNjdF8x?s=ap"
-	gs, gb = s.RenderPaymentActionRequired(p, invoice)
+	var skip bool
+	gs, gb, skip = s.RenderPaymentActionRequired("customer@example.com", p, invoice)
+	if skip {
+		t.Fatal("payment action required: skipped, want rendered")
+	}
 	add("payment action required", gs, gb, p+" — payment authentication required", head+`<h2 style="color: #d97706;">Payment Authentication Required</h2>
 <p>Your payment for <strong>`+e+`</strong> requires additional authentication.</p>
 <p><a href="`+html.EscapeString(invoice)+`" style="display:inline-block;background:#2563eb;color:white;padding:10px 24px;border-radius:6px;text-decoration:none;">Complete Payment</a></p>
@@ -298,13 +305,35 @@ func TestLoginCodeEmailAlwaysShowsTheCode(t *testing.T) {
 		`<a href="{{.PortalURL}}?code={{.Code}}">Sign in</a>`,
 		`<p title="{{.Code}}">Welcome</p>`,
 		`<p>Your code is 482913</p>`, // the sample value typed in
+		`<html><head><title>{{.Code}}</title></head><body><p>Welcome back!</p></body></html>`,
+		`<title>{{.Code}}</title><p>Welcome back!</p>`,
+		`<p title="sign in > {{.Code}}">Welcome back!</p>`, // a > inside an attribute
+		`<textarea>{{.Code}}</textarea>`,
+		`<noscript>{{.Code}}</noscript><p>Welcome back!</p>`,
+		`<iframe>{{.Code}}</iframe><p>Welcome back!</p>`,
+		`<noembed>{{.Code}}</noembed><p>Welcome back!</p>`,
+		`<svg><text>{{.Code}}</text></svg><p>Welcome back!</p>`,
+		`<div style="display:none">Your code {{.Code}}</div><p>Welcome back!</p>`, // a preheader
+		`<span style="DISPLAY: none !important; font-size:1px">{{.Code}}</span><p>Welcome back!</p>`,
+		`<div style="mso-hide:all">{{.Code}}</div><p>Welcome back!</p>`, // desktop Outlook does not show it
+		`<p hidden>{{.Code}}</p><p>Welcome back!</p>`,
+		`<div style="visibility: hidden"><p><b>{{.Code}}</b></p></div><p>Welcome back!</p>`,
 	} {
 		if err := ValidateTemplate("login_code", bad); err == nil {
 			t.Errorf("login code template accepted: %s", bad)
 		}
 	}
-	if err := ValidateTemplate("login_code", `<p>{{.Code}}</p>`); err != nil {
-		t.Fatalf("a login code template with {{.Code}} was refused: %v", err)
+	for _, good := range []string{
+		`<p>{{.Code}}</p>`,
+		`<p>Your code: <b>{{.Code}}</b></p>`,
+		`<html><head><title>Sign in</title></head><body><p>{{.Code}}</p></body></html>`,
+		`<a href="{{.PortalURL}}">{{.Code}}</a>`,
+		`<div style="display:none">Sign in to your account</div><p>{{.Code}}</p>`, // a preheader, the code in the body
+		`<p style="display:block; color:#333">{{.Code}}</p>`,
+	} {
+		if err := ValidateTemplate("login_code", good); err != nil {
+			t.Errorf("a login code template showing the code was refused: %s: %v", good, err)
+		}
 	}
 	if err := ValidateTemplate("license_created", `<p>Thanks</p>`); err != nil {
 		t.Fatalf("other emails have no required variable: %v", err)
@@ -316,6 +345,66 @@ func TestLoginCodeEmailAlwaysShowsTheCode(t *testing.T) {
 	s := NewEmailService("", "", "", "", "", slog.Default(), st)
 	if _, body := s.RenderOTPCode("777111"); !showsText(body, "777111") {
 		t.Fatalf("login code not readable in the email:\n%s", body)
+	}
+}
+
+// The 3-D Secure notice must give the customer the invoice page that
+// completes the payment, as a link or as text: saving one that does not
+// is refused, and one stored anyway is replaced by the default when sent.
+func TestPaymentActionEmailAlwaysGivesTheInvoiceLink(t *testing.T) {
+	for _, bad := range []string{
+		`<p>Please authenticate your payment.</p>`,
+		`<img src="{{.InvoiceURL}}">`,
+		`<p title="{{.InvoiceURL}}">Pay now</p>`,
+		`<a data-href="{{.InvoiceURL}}">Complete payment</a>`,
+		`<a class="btn" data-href='{{.InvoiceURL}}'>Complete payment</a>`,
+		`<abbr href="{{.InvoiceURL}}">Pay</abbr>`,
+		`<a title="{{.InvoiceURL}}">Complete payment</a>`,
+		`<a title="pay > {{.InvoiceURL}}">Complete payment</a>`, // a > inside an attribute
+		`<!-- <a href="{{.InvoiceURL}}">Pay</a> --><p>Pay now</p>`,
+		`<link href="{{.InvoiceURL}}"><p>Pay now</p>`,
+		`<svg><a href="{{.InvoiceURL}}"><text>Pay</text></a></svg>`,
+		`<math><a href="{{.InvoiceURL}}">Pay</a></math>`,
+		`<iframe><a href="{{.InvoiceURL}}">Pay</a></iframe>`,
+		`<a hidden href="{{.InvoiceURL}}">Complete payment</a>`,
+		`<div style="display:none"><a href="{{.InvoiceURL}}">Complete payment</a></div>`,
+		`<a style="opacity: 0" href="{{.InvoiceURL}}">Complete payment</a>`,
+		// a bulletproof button: html/template drops the comment with
+		// desktop Outlook's VML, so Outlook would get no link at all
+		`<!--[if mso]><v:roundrect href="{{.InvoiceURL}}"><center>Pay</center></v:roundrect><![endif]--><a href="{{.InvoiceURL}}" style="background:#635bff;mso-hide:all;">Complete payment</a>`,
+		`<html><head><title>{{.InvoiceURL}}</title></head><body><p>Pay now</p></body></html>`,
+	} {
+		if err := ValidateTemplate("payment_action_required", bad); err == nil {
+			t.Errorf("payment action template accepted: %s", bad)
+		}
+	}
+	for _, good := range []string{
+		`<a href="{{.InvoiceURL}}">Complete payment</a>`,
+		`<a class="btn" href='{{.InvoiceURL}}'>Complete payment</a>`,
+		`<A HREF="{{.InvoiceURL}}">Complete payment</A>`,
+		`<a data-x="1" href={{.InvoiceURL}}>Complete payment</a>`,
+		`<a
+  href="{{.InvoiceURL}}">Complete payment</a>`,
+		`<a href="{{.InvoiceURL}}"><img src="https://example.com/pay.png" alt="Pay"></a>`, // an image button
+		`<div style="display:none">Action needed</div><a style="display:inline-block" href="{{.InvoiceURL}}">Pay</a>`,
+		`<p>Open {{.InvoiceURL}} to complete payment.</p>`,
+	} {
+		if err := ValidateTemplate("payment_action_required", good); err != nil {
+			t.Errorf("payment action template refused: %s: %v", good, err)
+		}
+	}
+
+	st := openNotifyStore(t)
+	testsupport.LockSettings(t, st.DB)
+	s := NewEmailService("", "", "", "", "", slog.Default(), st)
+	const invoice = "https://invoice.stripe.com/i/acct_1AbC/test_YWNj?s=ap&x=1"
+	setCustom(t, st, map[string]string{"email_template_payment_action_required": `<p>Please authenticate your payment.</p>`})
+	if _, body, _ := s.RenderPaymentActionRequired("a@example.com", "App", invoice); !linksTo(body, invoice) {
+		t.Fatalf("stored template without the link: the default was not sent:\n%s", body)
+	}
+	setCustom(t, st, map[string]string{"email_template_payment_action_required": `<p>CUSTOM <a href="{{.InvoiceURL}}">Pay</a></p>`})
+	if _, body, _ := s.RenderPaymentActionRequired("a@example.com", "App", invoice); !strings.HasPrefix(body, "<p>CUSTOM") || !linksTo(body, invoice) {
+		t.Fatalf("a custom template with the link was not used as is:\n%s", body)
 	}
 }
 
@@ -337,6 +426,7 @@ func TestValidateSubject(t *testing.T) {
 		{"login_code", "{{.Code}} is your code", false},                 // secret
 		{"license_created", "Key {{.LicenseKey}}", false},
 		{"seat_invite", "Join via {{.InviteURL}}", false},
+		{"payment_action_required", "Pay at {{.InvoiceURL}}", false},
 		{"no_such_email", "Hello", false},
 	} {
 		if err := ValidateSubject(tc.key, tc.src); (err == nil) != tc.ok {

@@ -103,3 +103,32 @@ func TestDeliverKeepsTheSubjectOneHeader(t *testing.T) {
 		}
 	}
 }
+
+// A long non-ASCII subject (a 200-character Chinese one, the longest a
+// custom subject renders to) is folded across lines: every header line
+// stays within SMTP's 998-byte limit, and the subject still reads whole.
+func TestDeliverFoldsALongEncodedSubject(t *testing.T) {
+	subject := strings.Repeat("许可证续费提醒", 29)[:len("许")*200]
+	addr, got := smtpSink(t)
+	host, port, _ := net.SplitHostPort(addr)
+	svc := &EmailService{logger: slog.Default()}
+	cfg := resolvedConfig{provider: "smtp", from: "noreply@example.com", host: host, port: port}
+	if err := svc.deliver(cfg, "u@example.com", subject, "<p>hi</p>"); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	raw := <-got
+	head, _, _ := strings.Cut(raw, "\r\n\r\n")
+	for _, line := range strings.Split(head, "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("header line of %d bytes, over 998: %.80q...", len(line), line)
+		}
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("message does not parse: %v", err)
+	}
+	decoded, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || decoded != subject {
+		t.Fatalf("Subject reads %q (err %v), want the %d-character original", decoded, err, len([]rune(subject)))
+	}
+}

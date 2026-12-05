@@ -275,6 +275,8 @@ const zh = {
   "licenses.label": "标签",
   "licenses.lastVerified": "最后验证",
   "licenses.noActivations": "暂无激活记录。",
+  "licenses.floatingNotListed":
+    "浮动方案统计的是当前正在使用这个许可证的机器，这里不逐一列出；机器停止使用后，席位很快会自动释放。",
   "licenses.usageCounters": "使用计数器",
   "licenses.noUsageCounters": "暂无使用计数器。",
   "licenses.feature": "功能",
@@ -664,6 +666,7 @@ const zh = {
     "有 {count} 位成员已暂停：这个许可证的人数超过了席位数，最后加入的成员需要等待空余席位。移除成员或获得更多席位后即可恢复。",
   "portal.usagePaused": "你的使用权限暂停期间，不显示用量。",
   "portal.noQuotaFeatures": "无基于配额的功能。",
+  "portal.quotaUnavailable": "不可用",
   "portal.quotaUsage": "配额用量",
   "portal.keyPaused":
     "你的使用权限已暂停：这个许可证的人数超过了席位数。请联系许可证所有者腾出席位或增加席位，有空位后你的密钥会立即恢复可用。",
