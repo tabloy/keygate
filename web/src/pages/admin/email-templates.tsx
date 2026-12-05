@@ -25,39 +25,41 @@ const GROUP_TITLE: Record<string, TranslationKeys> = {
   account: "settings.templateGroupAccount",
 }
 
-// Label for each email. The list of emails, their group, variables and
-// order come from the server (service.emailTemplates), so an email added
-// there is listed in its group even before it has a label here.
+// Label for each email (a translation key). The list of emails, their
+// group, variables and order come from the server (service.emailTemplates),
+// so an email added there is listed in its group, under its key, even
+// before it has a label here.
 // fallbackNote: trials that move, or will move, to their plan's fallback
 // plan get this email too, so a customised copy should name it with
 // {{.FallbackPlan}}; the key of the note that says so.
-const TEMPLATE_META: Record<string, { label: string; fallbackNote?: TranslationKeys }> = {
-  license_created: { label: "License Created" },
+const TEMPLATE_META: Record<string, { label: TranslationKeys; fallbackNote?: TranslationKeys }> = {
+  license_created: { label: "settings.templateLabel.license_created" },
   license_expiring: {
-    label: "License Expiring",
+    label: "settings.templateLabel.license_expiring",
     fallbackNote: "settings.templateFallbackNoteExpiring",
   },
-  updates_ending: { label: "Updates Ending" },
-  license_expired: { label: "License Expired" },
-  trial_expired: { label: "Trial Expired", fallbackNote: "settings.templateFallbackNoteExpired" },
-  license_suspended: { label: "License Suspended" },
-  quota_warning: { label: "Quota Warning" },
-  seat_invite: { label: "Seat Invite" },
-  trial_ending: { label: "Trial Ending (Stripe)" },
-  renewal_reminder: { label: "Renewal Reminder" },
-  plan_changed: { label: "Plan Changed" },
-  subscription_canceled: { label: "Subscription Canceled" },
-  payment_failed: { label: "Payment Failed" },
-  dunning_second: { label: "Payment Still Outstanding" },
-  dunning_final: { label: "Final Payment Notice" },
-  payment_action_required: { label: "Payment Authentication Required" },
-  payment_recovered: { label: "Payment Recovered" },
-  welcome: { label: "Welcome" },
-  login_code: { label: "Login Code" },
-  admin_invite: { label: "Admin Invite" },
+  updates_ending: { label: "settings.templateLabel.updates_ending" },
+  license_expired: { label: "settings.templateLabel.license_expired" },
+  trial_expired: {
+    label: "settings.templateLabel.trial_expired",
+    fallbackNote: "settings.templateFallbackNoteExpired",
+  },
+  license_suspended: { label: "settings.templateLabel.license_suspended" },
+  quota_warning: { label: "settings.templateLabel.quota_warning" },
+  seat_invite: { label: "settings.templateLabel.seat_invite" },
+  trial_ending: { label: "settings.templateLabel.trial_ending" },
+  renewal_reminder: { label: "settings.templateLabel.renewal_reminder" },
+  plan_changed: { label: "settings.templateLabel.plan_changed" },
+  subscription_canceled: { label: "settings.templateLabel.subscription_canceled" },
+  payment_failed: { label: "settings.templateLabel.payment_failed" },
+  dunning_second: { label: "settings.templateLabel.dunning_second" },
+  dunning_final: { label: "settings.templateLabel.dunning_final" },
+  payment_action_required: { label: "settings.templateLabel.payment_action_required" },
+  payment_recovered: { label: "settings.templateLabel.payment_recovered" },
+  welcome: { label: "settings.templateLabel.welcome" },
+  login_code: { label: "settings.templateLabel.login_code" },
+  admin_invite: { label: "settings.templateLabel.admin_invite" },
 }
-
-const labelOf = (key: string) => TEMPLATE_META[key]?.label || key
 
 const PREVIEW_DATA: Record<string, string> = {
   Product: "AwesomeApp",
@@ -147,6 +149,7 @@ function fillTemplate(html: string): string {
 
 export default function EmailTemplatesManager() {
   const { t } = useI18n()
+  const labelOf = (key: string) => (TEMPLATE_META[key] ? t(TEMPLATE_META[key].label) : key)
   const qc = useQueryClient()
   const [editing, setEditing] = useState<string | null>(null)
   const [editValue, setEditValue] = useState("")
@@ -257,7 +260,7 @@ export default function EmailTemplatesManager() {
                           <span className="text-sm font-medium">{labelOf(key)}</span>
                           {isCustomized && (
                             <Badge variant="secondary" className="ml-2 text-xs">
-                              customized
+                              {t("settings.templateCustomized")}
                             </Badge>
                           )}
                           <div className="text-xs text-muted-foreground mt-0.5">

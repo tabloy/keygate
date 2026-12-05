@@ -1461,10 +1461,43 @@ func ValidateSubject(key, src string) error {
 					return fmt.Errorf("{{.%s}} cannot be used in a subject: subjects are logged and kept after sending", v)
 				}
 			}
-			return err
+			return explainTemplateError(key, err, true)
 		}
 	}
 	return nil
+}
+
+// explainTemplateError turns the error of a template that uses a variable
+// its email does not have ("map has no entry for key") into one that
+// names the variable and lists those the email offers, as the editor
+// does; a variable spelt with the wrong case is pointed at the right
+// one. Any other error is returned as is. Secret variables are not
+// offered for a subject.
+func explainTemplateError(key string, err error, subject bool) error {
+	const marker = `map has no entry for key "`
+	msg := err.Error()
+	i := strings.Index(msg, marker)
+	if i < 0 {
+		return err
+	}
+	name, _, ok := strings.Cut(msg[i+len(marker):], `"`)
+	if !ok {
+		return err
+	}
+	var offered []string
+	for _, v := range TemplateVariables()[key] {
+		if subject && secretTemplateVars[v] {
+			continue
+		}
+		if strings.EqualFold(v, name) {
+			return fmt.Errorf("{{.%s}} is not a variable of this email; did you mean {{.%s}}?", name, v)
+		}
+		offered = append(offered, "{{."+v+"}}")
+	}
+	if len(offered) == 0 {
+		return fmt.Errorf("{{.%s}} is not a variable of this email, which has none", name)
+	}
+	return fmt.Errorf("{{.%s}} is not a variable of this email; it can use %s", name, strings.Join(offered, ", "))
 }
 
 // ValidateTemplate reports whether a custom body for the email stored
@@ -1490,7 +1523,7 @@ func ValidateTemplate(key, src string) error {
 			return err
 		}
 		if err := t.Execute(io.Discard, sample); err != nil {
-			return err
+			return explainTemplateError(key, err, false)
 		}
 	}
 	if len(requiredTemplateVars[key]) == 0 && len(requiredTemplateLinks[key]) == 0 {

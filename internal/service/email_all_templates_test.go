@@ -443,3 +443,41 @@ func TestValidateSubject(t *testing.T) {
 		t.Error("a template for an unknown email was accepted")
 	}
 }
+
+// A template that uses a variable its email does not have is refused with
+// an error that names it and lists the variables the email offers, not
+// the template engine's "map has no entry for key". A variable spelt
+// with the wrong case is pointed at the right one, and a subject is not
+// offered a secret variable it may not use.
+func TestTemplateErrorNamesTheUnknownVariable(t *testing.T) {
+	err := ValidateTemplate("welcome", "<p>{{.Product}}</p>")
+	if err == nil {
+		t.Fatal("a welcome body using {{.Product}} was accepted")
+	}
+	msg := err.Error()
+	for _, want := range []string{"{{.Product}} is not a variable of this email", "{{.Name}}", "{{.SiteName}}", "{{.PortalURL}}"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q does not say %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "map has no entry") {
+		t.Errorf("error %q is the template engine's", msg)
+	}
+
+	if err := ValidateTemplate("welcome", "<p>Hi {{.name}}</p>"); err == nil || !strings.Contains(err.Error(), "did you mean {{.Name}}?") {
+		t.Errorf("wrong case: got %v, want it pointed at {{.Name}}", err)
+	}
+
+	err = ValidateSubject("login_code", "{{.Nope}}")
+	if err == nil {
+		t.Fatal("a subject using {{.Nope}} was accepted")
+	}
+	if !strings.Contains(err.Error(), "{{.Nope}} is not a variable of this email") || strings.Contains(err.Error(), "{{.Code}}") {
+		t.Errorf("subject error %q: want {{.Nope}} named and {{.Code}}, a secret, not offered", err)
+	}
+
+	// Any other error is left as it was.
+	if err := ValidateTemplate("welcome", "<p>{{.Name</p>"); err == nil || strings.Contains(err.Error(), "is not a variable") {
+		t.Errorf("a syntax error came back as %v", err)
+	}
+}
