@@ -1,12 +1,13 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react"
 import en from "./locales/en"
 import zh from "./locales/zh"
+import pl from "./locales/pl"
 
-type Locale = "en" | "zh"
+type Locale = "en" | "zh" | "pl"
 type TranslationKeys = keyof typeof en
 type Translations = Record<TranslationKeys, string>
 
-const locales: Record<Locale, Translations> = { en, zh }
+const locales: Record<Locale, Translations> = { en, zh, pl }
 
 interface I18nContextType {
   locale: Locale
@@ -24,6 +25,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     if (saved && locales[saved]) return saved
     const browserLang = navigator.language.toLowerCase()
     if (browserLang.startsWith("zh")) return "zh"
+    if (browserLang.startsWith("pl")) return "pl"
     return "en"
   })
 
