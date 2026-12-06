@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from "react"
-import { type Locale, useI18n } from "@/i18n"
+import { isLocale, useI18n } from "@/i18n"
 import { site } from "@/lib/api"
 
 interface SiteConfig {
@@ -32,7 +32,7 @@ export const SITE_CONFIG_KEY = ["site", "config"] as const
 const SiteConfigContext = createContext<SiteConfig>(defaults)
 
 export function SiteConfigProvider({ children }: { children: ReactNode }) {
-  const { setLocale } = useI18n()
+  const { setSiteDefault } = useI18n()
   const { data, isPending } = useQuery({
     queryKey: SITE_CONFIG_KEY,
     queryFn: site.config,
@@ -74,12 +74,12 @@ export function SiteConfigProvider({ children }: { children: ReactNode }) {
 
   // The site's default language, for a visitor who has not picked one.
   // Applied to the page now, not just stored for the next load.
+  // Not saved as the visitor's choice, so a later change reaches them.
+  const loaded = data !== undefined
   const language = data?.language
   useEffect(() => {
-    if ((language === "en" || language === "zh") && !localStorage.getItem("keygate_locale")) {
-      setLocale(language as Locale)
-    }
-  }, [language, setLocale])
+    if (loaded) setSiteDefault(isLocale(language) ? language : undefined)
+  }, [loaded, language, setSiteDefault])
 
   return <SiteConfigContext.Provider value={config}>{children}</SiteConfigContext.Provider>
 }
