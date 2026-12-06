@@ -37,7 +37,8 @@ const pl = {
     "Wszystkie miejsca w tej licencji są zajęte. Twoje zaproszenie wciąż jest aktywne: poproś właściciela licencji o zwolnienie miejsca, a potem otwórz ten link ponownie.",
   "acceptInvite.acceptedTitle": "Witamy w {product}",
   "acceptInvite.acceptedTitleNoProduct": "Zaproszenie przyjęte",
-  "acceptInvite.acceptedDesc": "Możesz już korzystać z tej licencji. Otwórz portal, aby otrzymać własny klucz licencyjny.",
+  "acceptInvite.acceptedDesc":
+    "Możesz już korzystać z tej licencji. Otwórz portal, aby otrzymać własny klucz licencyjny.",
   "acceptInvite.openPortal": "Otwórz portal",
   "acceptInvite.goHome": "Wróć do strony głównej",
   "common.actions": "Akcje",
@@ -157,8 +158,10 @@ const pl = {
   "plans.signupDailyCap": "Dzienny limit rejestracji",
   "plans.signupDailyCapHint": "Nowe licencje dziennie (UTC). 0 = bez limitu.",
   "plans.signupConsentText": "Pole zgody marketingowej",
-  "plans.signupConsentTextHint": "Etykieta opcjonalnego pola zgody w formularzu rejestracji. Pozostaw puste, aby go nie wyświetlać.",
-  "plans.hintDesktop": "Produkt desktopowy — obsługuje aktywacje + kanały automatycznych aktualizacji. Miejsca są wyłączone.",
+  "plans.signupConsentTextHint":
+    "Etykieta opcjonalnego pola zgody w formularzu rejestracji. Pozostaw puste, aby go nie wyświetlać.",
+  "plans.hintDesktop":
+    "Produkt desktopowy — obsługuje aktywacje + kanały automatycznych aktualizacji. Miejsca są wyłączone.",
   "plans.hintSaas": "Produkt SaaS — obsługuje miejsca i użycie. Aktywacje i kanały wydań są wyłączone.",
   "plans.hintHybrid": "Produkt hybrydowy — aktywacje, miejsca i kanały wydań są dostępne.",
   "plans.notApplicableForType": "Niedostępne dla tego typu produktu",
@@ -172,7 +175,8 @@ const pl = {
     " Już aktywowane urządzenia działają dalej, ale nowych nie można aktywować po przekroczeniu limitu.",
   "plans.trialFallbackHintDevicesSeats":
     " Już aktywowane urządzenia działają dalej (urządzenia wstrzymanego członka — po jego powrocie), ale nowych nie można aktywować po przekroczeniu limitu.",
-  "plans.trialFallbackHintSeats": " Członkowie przekraczający liczbę miejsc są wstrzymywani, zaczynając od ostatnio dołączonych.",
+  "plans.trialFallbackHintSeats":
+    " Członkowie przekraczający liczbę miejsc są wstrzymywani, zaczynając od ostatnio dołączonych.",
   "plans.trialFallbackInvalid":
     "Wybrany plan już się nie kwalifikuje (ma teraz cenę, okres aktualizacji lub odnowienia, albo jest planem próbnym), więc okresy próbne na edytowanym planie będą wygasać. Wybierz inny plan albo opcję Brak.",
   "plans.trialFallbackNoneAvailableEdit":
@@ -189,7 +193,8 @@ const pl = {
   "plans.empty": "Brak planów",
   "plans.copyCheckoutLink": "Kopiuj link do płatności",
   "plans.linkCopied": "Link do płatności skopiowany!",
-  "plans.deleteConfirm": "Planów z istniejącymi licencjami lub takich, na które spadają plany próbne, nie można usunąć.",
+  "plans.deleteConfirm":
+    "Planów z istniejącymi licencjami lub takich, na które spadają plany próbne, nie można usunąć.",
   "plans.createTitle": "Utwórz plan",
   "plans.editTitle": "Edytuj plan",
   "plans.formDesc": "Skonfiguruj szczegóły planu.",
@@ -221,7 +226,8 @@ const pl = {
   "licenses.memberKey": "Własny klucz",
   "licenses.memberKeyReissued": "Klucz członka wydany ponownie",
   "licenses.memberRemoved": "Członek usunięty",
-  "licenses.seatNotJoined": "To miejsce nie ma klucza: zaproszenie nie zostało jeszcze przyjęte albo członek został usunięty.",
+  "licenses.seatNotJoined":
+    "To miejsce nie ma klucza: zaproszenie nie zostało jeszcze przyjęte albo członek został usunięty.",
   "licenses.seatGone": "Tego miejsca nie ma już na licencji.",
   "licenses.adminCancelInviteDesc":
     "Zaproszenie wysłane do {email} zostanie odwołane, a jego link przestanie działać. Tylko właściciel może zaprosić tę osobę ponownie.",
@@ -283,7 +289,8 @@ const pl = {
   "licenses.quantityStripeManaged":
     "Ta licencja jest rozliczana przez subskrypcję Stripe, więc liczbę miejsc zmienia się tam albo w portalu klienta.",
   "licenses.quantityOutOfRange": "Ten plan sprzedaje od {min} do {max} miejsc.",
-  "licenses.quantityNotPerSeat": "Plan tej licencji nie jest sprzedawany za miejsce, więc nie ma zakupionych miejsc do zmiany.",
+  "licenses.quantityNotPerSeat":
+    "Plan tej licencji nie jest sprzedawany za miejsce, więc nie ma zakupionych miejsc do zmiany.",
   "licenses.quantityStripe": "ustalane przez subskrypcję Stripe",
   "licenses.issueDesc": "Ręcznie utwórz licencję dla użytkownika.",
   "licenses.info": "Informacje",
@@ -314,7 +321,8 @@ const pl = {
   "licenses.inviteDesc": "Wyślemy jednorazowy link akceptacyjny na ten adres. Link wygasa po 7 dniach.",
   "licenses.sendInvite": "Wyślij zaproszenie",
   "licenses.seatInviteSent": "Zaproszenie wysłane",
-  "licenses.seatCapReached": "Limit miejsc osiągnięty. Ulepsz plan albo usuń nieaktywnego członka, zanim zaprosisz kolejnych.",
+  "licenses.seatCapReached":
+    "Limit miejsc osiągnięty. Ulepsz plan albo usuń nieaktywnego członka, zanim zaprosisz kolejnych.",
   "licenses.deactivateTitle": "Dezaktywować {device}?",
   "licenses.deactivateDesc":
     "To urządzenie natychmiast traci dostęp. Klient może je ponownie aktywować (zajmując miejsce aktywacji) z każdego klienta znającego klucz licencyjny.",
@@ -344,7 +352,8 @@ const pl = {
   "apiKeys.lastUsedIP": "Z adresu IP",
   "apiKeys.rotate": "Wygeneruj nowy",
   "apiKeys.rotateTitle": "Wygenerować nowy klucz API",
-  "apiKeys.rotateConfirm": "Obecny sekret przestaje działać natychmiast. Zaktualizuj korzystających z niego klientów przed dalszym działaniem.",
+  "apiKeys.rotateConfirm":
+    "Obecny sekret przestaje działać natychmiast. Zaktualizuj korzystających z niego klientów przed dalszym działaniem.",
   "apiKeys.scopeAdmin": "Administrator (wszystko)",
   "apiKeys.scopeAdminDesc": "Pełny dostęp do /admin/*. Używaj do narzędzi operatora.",
   "apiKeys.scopeLicensesWrite": "Licencje (zapis)",
@@ -482,7 +491,8 @@ const pl = {
   "settings.emailProvider": "Dostawca",
   "settings.emailProviderDesc":
     "Jak wysyłana jest poczta wychodząca. Cloudflare Email działa przez HTTPS, co pomaga, gdy host blokuje porty SMTP.",
-  "settings.emailFromDesc": "Adres, z którego wysyłana jest poczta. Musi być zweryfikowanym nadawcą u Twojego dostawcy.",
+  "settings.emailFromDesc":
+    "Adres, z którego wysyłana jest poczta. Musi być zweryfikowanym nadawcą u Twojego dostawcy.",
   "settings.emailPort": "Port SMTP",
   "settings.emailUsername": "Nazwa użytkownika SMTP",
   "settings.emailPassword": "Hasło SMTP",
@@ -660,7 +670,8 @@ const pl = {
   "checkout.upgradeSuccess": "Twoja licencja została ulepszona. Twój klucz pozostaje taki sam.",
   "checkout.processing":
     "Twoja płatność została odebrana i jest wciąż przetwarzana. Sprawdź swoje licencje ponownie za kilka minut.",
-  "checkout.upgradeNotApplied": "Ulepszenie nie zostało zastosowane do tej licencji. Jeśli zostałeś obciążony opłatą, skontaktuj się z nami.",
+  "checkout.upgradeNotApplied":
+    "Ulepszenie nie zostało zastosowane do tej licencji. Jeśli zostałeś obciążony opłatą, skontaktuj się z nami.",
   "checkout.backToPortal": "Wróć do moich licencji",
 
   // Self sign-up
@@ -714,7 +725,8 @@ const pl = {
   "portal.cancelInviteDesc":
     "Zaproszenie wysłane do {email} zostanie odwołane, a jego link przestanie działać. Możesz zaprosić tę osobę ponownie później.",
   "portal.seatPaused": "Wstrzymany",
-  "portal.seatPausedHint": "Przekroczony limit miejsc: ten członek nie może używać swojego klucza, dopóki miejsce się nie zwolni.",
+  "portal.seatPausedHint":
+    "Przekroczony limit miejsc: ten członek nie może używać swojego klucza, dopóki miejsce się nie zwolni.",
   "portal.pausedMembers":
     "{count} członek(owie) jest wstrzymany(ch): ta licencja ma więcej osób niż miejsc, a ostatnio dołączeni czekają na wolne miejsce. Usunięcie członka lub zwiększenie liczby miejsc przywraca im dostęp.",
   "portal.usagePaused": "Użycie nie jest wyświetlane, gdy Twój dostęp jest wstrzymany.",
@@ -723,7 +735,8 @@ const pl = {
   "portal.quotaUsage": "Użycie limitu",
   "portal.keyPaused":
     "Twój dostęp jest wstrzymany: ta licencja ma więcej osób niż miejsc. Poproś właściciela licencji o zwolnienie miejsca lub dodanie miejsc; Twój klucz zacznie znów działać, gdy jedno się zwolni.",
-  "portal.memberKeyHint": "Ten klucz należy tylko do Ciebie. Przestaje działać, jeśli zostaniesz usunięty z tej licencji.",
+  "portal.memberKeyHint":
+    "Ten klucz należy tylko do Ciebie. Przestaje działać, jeśli zostaniesz usunięty z tej licencji.",
   "portal.myDevices": "Moje urządzenia",
   "portal.teamDevices": "Wszystkie urządzenia",
   "portal.deviceOfMember": "Używane przez {email}",
@@ -756,7 +769,8 @@ const pl = {
   "portal.changePlan": "Zmień plan",
   "portal.cancelSubscription": "Anuluj subskrypcję",
   "portal.endNowTitle": "Zakończyć tę subskrypcję już teraz?",
-  "portal.endNowDesc": "Twoja subskrypcja {product} jest już ustawiona na zakończenie. Zakończenie jej teraz zatrzymuje ją od razu.",
+  "portal.endNowDesc":
+    "Twoja subskrypcja {product} jest już ustawiona na zakończenie. Zakończenie jej teraz zatrzymuje ją od razu.",
   "portal.endNow": "Zakończ teraz",
   "portal.cancelledNow": "Subskrypcja zakończona.",
   "portal.cancelledAtPeriodEnd": "Subskrypcja ustawiona na zakończenie z końcem okresu.",
@@ -777,7 +791,8 @@ const pl = {
   "portal.perSeat": "za miejsce",
   "portal.perSeatChooseAtCheckout": "za miejsce, liczbę wybierasz przy płatności",
   "portal.changeSeats": "Zmień liczbę miejsc",
-  "portal.changeSeatsDesc": "Wybierz potrzebną liczbę miejsc ({min} do {max}). Zobaczysz cenę przed wprowadzeniem zmiany.",
+  "portal.changeSeatsDesc":
+    "Wybierz potrzebną liczbę miejsc ({min} do {max}). Zobaczysz cenę przed wprowadzeniem zmiany.",
   "portal.changeReviewDesc": "Sprawdź zmianę i cenę, a potem potwierdź.",
   "portal.changePaymentNeededDesc": "Jeszcze jeden krok: płatność.",
   "portal.fewerSeats": "Mniej miejsc",
@@ -827,8 +842,7 @@ const pl = {
   "portal.dropPendingExplain":
     "To odwołuje zmianę, która czeka na płatność. Zostajesz na planie {plan} tak jak teraz, i nic nie jest naliczane.",
   "portal.amountsByStripe": "Kwoty są obliczane przez Stripe, wraz z ewentualnym podatkiem i rabatami.",
-  "portal.changeProcessing":
-    "Stripe potwierdza zmianę. Pojawi się tutaj wkrótce; nie trzeba przesyłać jej ponownie.",
+  "portal.changeProcessing": "Stripe potwierdza zmianę. Pojawi się tutaj wkrótce; nie trzeba przesyłać jej ponownie.",
   "portal.changeDroppedBy":
     "Twoja subskrypcja pozostaje taka, jaka jest, do momentu zrealizowania płatności. Jeśli nie zostanie opłacona do {date}, zmiana zostaje odwołana i nic nie jest naliczane.",
   "portal.changeNotYet": "Twoja subskrypcja pozostaje taka, jaka jest, do momentu zrealizowania płatności.",
@@ -841,7 +855,8 @@ const pl = {
   "portal.changeSeatsInUse":
     "{people} osób jest na tej licencji lub zaproszonych do niej. Usuń członków albo odwołaj zaproszenia, aż będzie ich nie więcej niż {seats}, a potem zmniejsz liczbę miejsc.",
   "portal.changeQuantityRange": "Ten plan jest sprzedawany w ilości od {min} do {max} miejsc.",
-  "portal.changeStale": "Twoja subskrypcja zmieniła się od momentu wyświetlenia tej ceny. Sprawdź ją ponownie przed potwierdzeniem.",
+  "portal.changeStale":
+    "Twoja subskrypcja zmieniła się od momentu wyświetlenia tej ceny. Sprawdź ją ponownie przed potwierdzeniem.",
   "portal.changeExpired": "Ta cena została wyświetlona ponad godzinę temu. Sprawdź ją ponownie przed potwierdzeniem.",
   "portal.changeInProgress": "Inna zmiana tej subskrypcji jest właśnie potwierdzana. Spróbuj ponownie za chwilę.",
   "portal.owedIncluded": "Zawiera {owed} już należne na Twoim koncie.",
@@ -863,7 +878,8 @@ const pl = {
     "Stripe nie mógł wprowadzić tej zmiany. Sprawdź swoją metodę płatności, wybierz inny plan albo skontaktuj się ze sprzedawcą.",
   "portal.changePaymentTitle": "Wymagana płatność",
   "portal.changeConfirmingTitle": "Potwierdzanie zmiany",
-  "portal.creditCoversIt": "Dziś nie ma nic do zapłaty: saldo Twojego konta pokrywa {amount}. Zmiana wchodzi w życie od razu.",
+  "portal.creditCoversIt":
+    "Dziś nie ma nic do zapłaty: saldo Twojego konta pokrywa {amount}. Zmiana wchodzi w życie od razu.",
   "portal.seatLimitSettleFirst": "Wszystkie miejsca są w użyciu. Ureguluj otwartą płatność, aby dodać miejsca.",
   "portal.changeProcessingDesc": "Już niedługo.",
   "portal.peopleInUseNow": "Obecnie w użyciu: {people} osób.",
@@ -871,7 +887,8 @@ const pl = {
   "portal.changePlanSeatsInUse":
     "{people} osób jest na tej licencji lub zaproszonych do niej, więcej niż wybrane {seats} miejsc. Wybierz więcej miejsc, jeśli plan je sprzedaje, albo usuń najpierw członków lub odwołaj zaproszenia.",
   "portal.seatLimitFull": "Wszystkie miejsca są w użyciu. Skontaktuj się ze sprzedawcą, aby dodać miejsca.",
-  "portal.changeNotActive": "Tę subskrypcję można zmienić, gdy znów będzie aktywna. Ureguluj najpierw otwartą płatność.",
+  "portal.changeNotActive":
+    "Tę subskrypcję można zmienić, gdy znów będzie aktywna. Ureguluj najpierw otwartą płatność.",
   "portal.changeNotSupported": "Tej subskrypcji nie można zmienić tutaj. Skontaktuj się ze sprzedawcą.",
   "portal.seatsBought": "Miejsca",
   "portal.seatLimitBuyMore": "Wszystkie miejsca są w użyciu. Dodaj miejsca, aby zaprosić więcej osób.",
@@ -948,7 +965,8 @@ const pl = {
   "plans.updatesDays": "Aktualizacje zawarte (dni)",
   "plans.updatesDaysHint":
     "0 = dożywotnie aktualizacje. Tylko dla planów bezterminowych i tylko, gdy kanały aktualizacji produktu już wymagają licencji — publiczny kanał serwowałby dalej po zakończeniu okresu.",
-  "plans.feedNotGated": "Kanały aktualizacji tego produktu są publiczne, więc okresu aktualizacji nie można jeszcze ustawić.",
+  "plans.feedNotGated":
+    "Kanały aktualizacji tego produktu są publiczne, więc okresu aktualizacji nie można jeszcze ustawić.",
   "plans.feedNotGatedLink": "Zmień, kto może pobierać, w Wydaniach",
   "plans.renewalDays": "Długość odnowienia (dni)",
   "plans.stripeRenewalPriceId": "ID ceny odnowienia Stripe",
@@ -1063,7 +1081,7 @@ const pl = {
   "releases.channel": "Kanał",
   "releases.platforms": "Platformy",
   "releases.platform": "Platforma",
-  "releases.empty": 'Brak wydań. Kliknij „Nowe wydanie”, aby zacząć.',
+  "releases.empty": "Brak wydań. Kliknij „Nowe wydanie”, aby zacząć.",
   "releases.openDetail": "Otwórz szczegóły wydania",
   "releases.belowLatestTitle": "Poniżej aktualnej najnowszej ({latest})",
   "releases.belowLatest": "poniżej najnowszej",
@@ -1199,7 +1217,8 @@ const pl = {
   "updateSettings.versionNewest": "{version} (najnowsza)",
   "updateSettings.olderMustUpdate": "Aplikacje na starszej wersji muszą się zaktualizować.",
   "updateSettings.unpublishedWarn": "{version} nie jest opublikowanym stabilnym wydaniem.",
-  "updateSettings.unpublishedCapped": "Kanały proszą aplikacje o maksymalnie {newest}, dopóki nie zostanie nią. Wybierz opublikowaną wersję.",
+  "updateSettings.unpublishedCapped":
+    "Kanały proszą aplikacje o maksymalnie {newest}, dopóki nie zostanie nią. Wybierz opublikowaną wersję.",
   "updateSettings.unpublishedIgnored": "Kanały ignorują minimum, dopóki wydanie go nie osiągnie.",
   "updateSettings.messageLabel": "Komunikat do użytkowników (opcjonalnie)",
   "updateSettings.messagePlaceholder": "Ta wersja już się nie łączy. Zaktualizuj.",
@@ -1207,15 +1226,14 @@ const pl = {
   "updateSettings.previewTitleTo": "Aplikacje starsze niż {version} zostaną poproszone o aktualizację, do {newest}.",
   "updateSettings.previewSparkle": "Sparkle wyświetla to jako krytyczną aktualizację, której nie można pominąć.",
   "updateSettings.previewTauri": "Tauri otrzymuje wersję w kanale; odczytaj ją z {rawJson}.",
-  "updateSettings.previewTauriMessage":
-    "Tauri otrzymuje wersję i Twój komunikat w kanale; odczytaj je z {rawJson}.",
+  "updateSettings.previewTauriMessage": "Tauri otrzymuje wersję i Twój komunikat w kanale; odczytaj je z {rawJson}.",
   "updateSettings.previewVelopack": "Velopack nie ma sposobu, aby to wyrazić.",
   "updateSettings.reset": "Resetuj",
   "updateSettings.saving": "Zapisywanie...",
   "updateSettings.toastKeyGenerated": "Klucz podpisujący wygenerowany",
   "updateSettings.noKeyTitle": "Brak aktywnego klucza podpisującego",
   "updateSettings.noKeyDesc":
-    'Publikacja jest zablokowana, dopóki nie wygenerujesz klucza, albo wyłącz poniżej opcję „Blokuj publikację bez klucza podpisującego”, aby wydawać niepodpisane wydania.',
+    "Publikacja jest zablokowana, dopóki nie wygenerujesz klucza, albo wyłącz poniżej opcję „Blokuj publikację bez klucza podpisującego”, aby wydawać niepodpisane wydania.",
   "updateSettings.generating": "Generowanie...",
   "updateSettings.generateKey": "Wygeneruj klucz podpisujący",
   "updateSettings.pastKeys": "Poprzednie klucze ({count})",
@@ -1241,7 +1259,7 @@ const pl = {
   "updateSettings.toastKeyDeactivated": "Klucz podpisujący dezaktywowany",
   "updateSettings.deactivateTitle": "Dezaktywować klucz podpisujący?",
   "updateSettings.deactivateDesc":
-    'Już opublikowane wydania zachowują swoje podpisy. Nowych wydań nie można opublikować, dopóki nie wygenerujesz nowego klucza, chyba że opcja „Blokuj publikację bez klucza podpisującego” jest wyłączona dla tego produktu. Wtedy są wydawane niepodpisane, a aplikacje Sparkle i Tauri nie będą ich instalować.',
+    "Już opublikowane wydania zachowują swoje podpisy. Nowych wydań nie można opublikować, dopóki nie wygenerujesz nowego klucza, chyba że opcja „Blokuj publikację bez klucza podpisującego” jest wyłączona dla tego produktu. Wtedy są wydawane niepodpisane, a aplikacje Sparkle i Tauri nie będą ich instalować.",
   "updateSettings.deactivatePlaceholder": "Dlaczego dezaktywujesz?",
   "updateSettings.deactivating": "Dezaktywowanie...",
   "releases.badgeDraft": "szkic",
