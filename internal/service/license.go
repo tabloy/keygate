@@ -162,23 +162,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		// answer that read would have given: a repeat activation is
 		// the licence working, not a failure.
 		if errors.Is(err, store.ErrAlreadyActivated) {
-			verRes, err := s.store.RecordActivationVerification(ctx, act.ID, in.IPAddress)
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					middleware.LicenseVerifications.WithLabelValues(lic.ProductID, "not_activated").Inc()
-					return nil, licenseNotFound()
-				}
-				return nil, apperr.Internal(err)
-			}
-			if verRes.IPChanged && s.webhook != nil {
-				s.webhook.Dispatch(ctx, lic.ProductID, model.EventLicenseActivationIPChanged, map[string]any{
-					"activation_id": act.ID,
-					"license_id":    lic.ID,
-					"identifier":    act.Identifier,
-					"previous_ip":   verRes.PreviousIP,
-					"new_ip":        verRes.NewIP,
-				})
-			}
+			_ = s.store.TouchActivation(ctx, act.ID)
 			if errors.Is(err, store.ErrDeviceMoved) {
 				s.store.Audit(ctx, &model.AuditLog{
 					Entity: "license", EntityID: lic.ID, Action: "device_moved_to_member",

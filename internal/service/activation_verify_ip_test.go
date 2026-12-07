@@ -271,4 +271,3 @@ func TestVerifyConcurrentSameNewIPSingleWebhook(t *testing.T) {
 		t.Errorf("webhook_deliveries count = %d, want 1", deliveryCount)
 	}
 }
-

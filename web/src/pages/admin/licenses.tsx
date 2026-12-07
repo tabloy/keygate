@@ -1113,6 +1113,9 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                                 </DataTableCell>
                                 <DataTableCell className="text-muted-foreground text-xs">
                                   {formatDate(act.last_verified)}
+                                  {act.last_verified_ip && (
+                                    <span className="ml-1 font-mono">({act.last_verified_ip})</span>
+                                  )}
                                 </DataTableCell>
                                 <DataTableCell>
                                   <Button

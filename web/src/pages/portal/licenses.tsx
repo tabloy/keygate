@@ -481,6 +481,7 @@ function ActivationsSection({ license }: { license: PortalLicense }) {
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {t("portal.lastVerified")} {formatDate(act.last_verified)}
+                    {act.last_verified_ip && <span className="ml-1 font-mono">({act.last_verified_ip})</span>}
                     {!ownOnly && act.member_email && ` · ${t("portal.deviceOfMember", { email: act.member_email })}`}
                   </p>
                 </div>
@@ -524,6 +525,7 @@ function ActivationsSection({ license }: { license: PortalLicense }) {
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {t("portal.lastVerified")} {formatDate(act.last_verified)}
+                  {act.last_verified_ip && <span className="ml-1 font-mono">({act.last_verified_ip})</span>}
                   {!ownOnly && act.member_email && ` · ${t("portal.deviceOfMember", { email: act.member_email })}`}
                 </p>
               </div>
