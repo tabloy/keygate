@@ -46,6 +46,7 @@ type portalActivationView struct {
 	IdentifierType string    `json:"identifier_type"`
 	Label          string    `json:"label,omitempty"`
 	IPAddress      string    `json:"ip_address,omitempty"`
+	LastVerifiedIP string    `json:"last_verified_ip,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	// No omitempty: it does nothing on a struct, and this column has a
 	// default of now(), so the field is always present anyway.
@@ -173,6 +174,7 @@ func (h *PortalActivationsHandler) List(c *gin.Context) {
 			IdentifierType: a.IdentifierType,
 			Label:          a.Label,
 			IPAddress:      a.IPAddress,
+			LastVerifiedIP: a.LastVerifiedIP,
 			CreatedAt:      a.CreatedAt,
 			LastVerified:   a.LastVerified,
 			SeatID:         a.SeatID,

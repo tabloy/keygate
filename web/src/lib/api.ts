@@ -926,6 +926,7 @@ export interface Activation {
   identifier_type: string
   label?: string
   ip_address?: string
+  last_verified_ip?: string
   last_verified: string
   created_at: string
   // The member whose own key activated the device; absent for the

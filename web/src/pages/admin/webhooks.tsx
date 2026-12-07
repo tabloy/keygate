@@ -64,6 +64,7 @@ import { boolColor, formatDate } from "@/lib/utils"
 const WEBHOOK_EVENTS = [
   "license.created",
   "license.activated",
+  "license.activation.ip_changed",
   "license.deactivated",
   "license.expiry_changed",
   "license.updates_changed",

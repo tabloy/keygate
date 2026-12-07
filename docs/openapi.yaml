@@ -2371,6 +2371,7 @@ paths:
                             identifier_type: { type: string, enum: [device, user] }
                             label: { type: string }
                             ip_address: { type: string }
+                            last_verified_ip: { type: string }
                             created_at: { type: string, format: date-time }
                             last_verified: { type: string, format: date-time }
                             seat_id:
@@ -5580,6 +5581,35 @@ webhooks:
         "200":
           $ref: "#/components/responses/WebhookAck"
 
+  license.activation.ip_changed:
+    post:
+      tags: [Webhooks]
+      summary: An existing activation was verified from a different IP
+      description: Sent by `POST /license/verify` when an activation is verified from a non-empty IP that differs from its `last_verified_ip` (or initial `ip_address`).
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        activation_id: { type: string, format: uuid }
+                        license_id: { type: string, format: uuid }
+                        identifier: { type: string }
+                        previous_ip: { type: string }
+                        new_ip: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
   license.deactivated:
     post:
       tags: [Webhooks]
@@ -6862,6 +6892,7 @@ components:
         identifier_type: { type: string, enum: [device, user] }
         label: { type: string }
         ip_address: { type: string }
+        last_verified_ip: { type: string }
         last_verified: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         seat_id:
@@ -7078,6 +7109,7 @@ components:
       enum:
         - license.created
         - license.activated
+        - license.activation.ip_changed
         - license.deactivated
         - license.expiry_changed
         - license.updates_changed

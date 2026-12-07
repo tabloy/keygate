@@ -585,6 +585,7 @@ type Activation struct {
 	IdentifierType string    `bun:",notnull" json:"identifier_type"`
 	Label          string    `json:"label,omitempty"`
 	IPAddress      string    `json:"ip_address,omitempty"`
+	LastVerifiedIP string    `json:"last_verified_ip,omitempty"`
 	LastVerified   time.Time `bun:",nullzero,default:now()" json:"last_verified"`
 	CreatedAt      time.Time `bun:",nullzero,default:now()" json:"created_at"`
 	// SeatID is the member whose key activated the device; empty for
@@ -1110,27 +1111,28 @@ type MeteredBilling struct {
 
 // Webhook event constants
 const (
-	EventLicenseCreated          = "license.created"
-	EventLicenseActivated        = "license.activated"
-	EventLicenseDeactivated      = "license.deactivated"
-	EventLicenseExpiryChanged    = "license.expiry_changed"
-	EventLicenseUpdatesChanged   = "license.updates_changed"
-	EventLicenseExpired          = "license.expired"
-	EventLicenseCanceled         = "license.canceled"
-	EventLicenseSuspended        = "license.suspended"
-	EventLicenseReinstated       = "license.reinstated"
-	EventLicenseRevoked          = "license.revoked"
-	EventLicensePaymentFailed    = "license.payment_failed"
-	EventLicensePaymentRecovered = "license.payment_recovered"
-	EventLicenseQuantityChanged  = "license.quantity_changed"
-	EventQuotaWarning            = "quota.warning"
-	EventQuotaExceeded           = "quota.exceeded"
-	EventSeatAdded               = "seat.added"
-	EventSeatRemoved             = "seat.removed"
-	EventPlanChanged             = "plan.changed"
-	EventReleasePublished        = "release.published"
-	EventReleaseYanked           = "release.yanked"
-	EventReleaseUnyanked         = "release.unyanked"
+	EventLicenseCreated             = "license.created"
+	EventLicenseActivated           = "license.activated"
+	EventLicenseActivationIPChanged = "license.activation.ip_changed"
+	EventLicenseDeactivated         = "license.deactivated"
+	EventLicenseExpiryChanged       = "license.expiry_changed"
+	EventLicenseUpdatesChanged      = "license.updates_changed"
+	EventLicenseExpired             = "license.expired"
+	EventLicenseCanceled            = "license.canceled"
+	EventLicenseSuspended           = "license.suspended"
+	EventLicenseReinstated          = "license.reinstated"
+	EventLicenseRevoked             = "license.revoked"
+	EventLicensePaymentFailed       = "license.payment_failed"
+	EventLicensePaymentRecovered    = "license.payment_recovered"
+	EventLicenseQuantityChanged     = "license.quantity_changed"
+	EventQuotaWarning               = "quota.warning"
+	EventQuotaExceeded              = "quota.exceeded"
+	EventSeatAdded                  = "seat.added"
+	EventSeatRemoved                = "seat.removed"
+	EventPlanChanged                = "plan.changed"
+	EventReleasePublished           = "release.published"
+	EventReleaseYanked              = "release.yanked"
+	EventReleaseUnyanked            = "release.unyanked"
 )
 
 // WebhookEvents is every event a webhook can subscribe to. Delivery
@@ -1138,7 +1140,7 @@ const (
 // never fire; it is refused instead. webhook.test is sent to an
 // endpoint on request whatever it subscribes to, so it is not here.
 var WebhookEvents = []string{
-	EventLicenseCreated, EventLicenseActivated, EventLicenseDeactivated,
+	EventLicenseCreated, EventLicenseActivated, EventLicenseActivationIPChanged, EventLicenseDeactivated,
 	EventLicenseExpiryChanged, EventLicenseUpdatesChanged, EventLicenseExpired,
 	EventLicenseCanceled, EventLicenseSuspended, EventLicenseReinstated,
 	EventLicenseRevoked, EventLicensePaymentFailed, EventLicensePaymentRecovered,

@@ -1613,6 +1613,95 @@ func (s *Store) TouchActivation(ctx context.Context, id string) error {
 	return err
 }
 
+// ActivationVerificationResult reports whether a verification updated
+// last_verified_ip from one non-empty IP to a different non-empty IP.
+type ActivationVerificationResult struct {
+	PreviousIP string
+	NewIP      string
+	IPChanged  bool
+}
+
+// RecordActivationVerification atomically updates last_verified (and
+// last_verified_ip when ipAddress is non-empty) inside a row-locked
+// transaction. Locking the activation row serializes concurrent
+// verifications so two simultaneous requests from the same new IP emit
+// only one IP-change event.
+func (s *Store) RecordActivationVerification(ctx context.Context, activationID, ipAddress string) (ActivationVerificationResult, error) {
+	var out ActivationVerificationResult
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+
+	var cur struct {
+		IPAddress      string `bun:"ip_address"`
+		LastVerifiedIP string `bun:"last_verified_ip"`
+	}
+	if err := tx.NewRaw(
+		"SELECT ip_address, last_verified_ip FROM activations WHERE id = ? FOR UPDATE",
+		activationID,
+	).Scan(ctx, &cur); err != nil {
+		return out, err
+	}
+
+	baseline := cur.LastVerifiedIP
+	if baseline == "" {
+		baseline = cur.IPAddress
+	}
+
+	switch {
+	case ipAddress == "":
+		if _, err := tx.NewRaw(
+			"UPDATE activations SET last_verified = now() WHERE id = ?",
+			activationID,
+		).Exec(ctx); err != nil {
+			return out, err
+		}
+	case baseline == "":
+		if _, err := tx.NewRaw(
+			"UPDATE activations SET last_verified = now(), last_verified_ip = ? WHERE id = ?",
+			ipAddress, activationID,
+		).Exec(ctx); err != nil {
+			return out, err
+		}
+	case baseline != ipAddress:
+		if _, err := tx.NewRaw(
+			"UPDATE activations SET last_verified = now(), last_verified_ip = ? WHERE id = ?",
+			ipAddress, activationID,
+		).Exec(ctx); err != nil {
+			return out, err
+		}
+		out = ActivationVerificationResult{
+			PreviousIP: baseline,
+			NewIP:      ipAddress,
+			IPChanged:  true,
+		}
+	default:
+		if cur.LastVerifiedIP == "" {
+			if _, err := tx.NewRaw(
+				"UPDATE activations SET last_verified = now(), last_verified_ip = ? WHERE id = ?",
+				ipAddress, activationID,
+			).Exec(ctx); err != nil {
+				return out, err
+			}
+		} else {
+			if _, err := tx.NewRaw(
+				"UPDATE activations SET last_verified = now() WHERE id = ?",
+				activationID,
+			).Exec(ctx); err != nil {
+				return out, err
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return ActivationVerificationResult{}, err
+	}
+	return out, nil
+}
+
 // DeleteActivation removes one activation: sql.ErrNoRows when it is
 // already gone, so of two releasing the same device only one goes on
 // to audit it and fire license.deactivated.
