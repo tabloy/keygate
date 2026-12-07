@@ -95,7 +95,16 @@ func (h *AuthHandler) SignupSend(c *gin.Context) {
 	// gets this answer, customers included: they sign in through the
 	// normal login. The locked count at verify stays the one that
 	// decides.
-	if plan.SignupDailyCap > 0 {
+	deviceEnforced := false
+	if plan.LicenseType == "trial" {
+		product, err := h.Store.FindProductByID(c, plan.ProductID)
+		if err != nil {
+			response.Internal(c, err)
+			return
+		}
+		deviceEnforced = product.DeviceTrialEnforcement
+	}
+	if plan.SignupDailyCap > 0 && !deviceEnforced {
 		n, err := h.Store.CountSelfSignupsToday(c, plan.ID)
 		if err != nil {
 			response.Internal(c, err)
@@ -180,6 +189,22 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 	status := model.StatusActive
 	if plan.LicenseType == "trial" {
 		status = model.StatusTrialing
+		product, err := h.Store.FindProductByID(c, plan.ProductID)
+		if err != nil {
+			response.Internal(c, err)
+			return
+		}
+		if product.DeviceTrialEnforcement {
+			if h.Config.TrialDeviceSecret == "" {
+				response.Err(c, http.StatusServiceUnavailable, "TRIAL_UNAVAILABLE", "device trial service is unavailable")
+				return
+			}
+			if !model.ProductSupports(product.Type, model.CapActivations) || plan.LicenseModel == "floating" || plan.TrialDays <= 0 {
+				response.Err(c, http.StatusNotFound, "SIGNUP_UNAVAILABLE", "sign-up is not available for this plan")
+				return
+			}
+			status = model.StatusTrialPending
+		}
 	}
 	key, err := h.Store.NewLicenseKey(c, plan.ProductID)
 	if err != nil {
@@ -194,7 +219,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 		Status:          status,
 		UpdatesTermsSet: true,
 	}
-	if plan.LicenseType == "trial" && plan.TrialDays > 0 {
+	if status == model.StatusTrialing && plan.TrialDays > 0 {
 		until := time.Now().Add(time.Duration(plan.TrialDays) * 24 * time.Hour)
 		l.ValidUntil = &until
 	}
@@ -224,7 +249,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 			signupFull(c)
 		case errors.Is(err, store.ErrPlanChanged):
 			response.Conflict(c, "PLAN_CHANGED",
-				"the plan's license type changed while this license was being created; reload and try again", nil)
+				"the plan or trial policy changed while this license was being created; reload and try again", nil)
 		default:
 			response.Internal(c, err)
 		}
@@ -277,7 +302,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 	if !h.startSession(c, user) {
 		return
 	}
-	response.Created(c, gin.H{"status": "created", "license_id": l.ID})
+	response.Created(c, gin.H{"status": "created", "license_id": l.ID, "license_status": l.Status})
 }
 
 // signInExisting signs email in to the self sign-up licence it already

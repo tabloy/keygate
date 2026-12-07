@@ -33,11 +33,12 @@ type FailureTracker interface {
 type licenseSigningKey = ed25519.PrivateKey
 
 type LicenseService struct {
-	store      *store.Store
-	signingKey licenseSigningKey
-	logger     *slog.Logger
-	failures   FailureTracker
-	webhook    *WebhookService
+	store             *store.Store
+	trialDeviceSecret []byte
+	signingKey        licenseSigningKey
+	logger            *slog.Logger
+	failures          FailureTracker
+	webhook           *WebhookService
 }
 
 func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slog.Logger, failures FailureTracker, webhook *WebhookService) *LicenseService {
@@ -64,13 +65,16 @@ type ActivateInput struct {
 	// pass empty (license_key alone identifies tenant); server-to-server
 	// integrations may pass the product ID for explicit verification.
 	ProductID string
+
+	publicTrialExpiry *time.Time
 }
 
 type ActivateResult struct {
-	Status    string         `json:"status"` // "activated" | "already_activated"
-	LicenseID string         `json:"license_id"`
-	Token     string         `json:"token"`
-	Meta      map[string]any `json:"meta"`
+	Status         string         `json:"status"` // "activated" | "already_activated"
+	LicenseID      string         `json:"license_id"`
+	Token          string         `json:"token"`
+	Meta           map[string]any `json:"meta"`
+	TrialExpiresAt *time.Time     `json:"trial_expires_at,omitempty"`
 }
 
 func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*ActivateResult, error) {
@@ -110,6 +114,28 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		return nil, err
 	}
 
+	if in.publicTrialExpiry != nil {
+		if lic.Email != "" || lic.UserID != "" || lic.Plan == nil || lic.Plan.LicenseType != "trial" ||
+			lic.Status != model.StatusTrialing || lic.Plan.LicenseModel == "floating" || lic.ValidUntil == nil ||
+			!time.Now().Before(*in.publicTrialExpiry) {
+			return nil, trialUnavailable()
+		}
+		if lic.ValidUntil.After(*in.publicTrialExpiry) {
+			lic.ValidUntil = in.publicTrialExpiry
+		}
+	}
+	if lic.Status == model.StatusTrialPending {
+		if err := s.activatePendingTrial(ctx, lic, in); err != nil {
+			return nil, err
+		}
+		lic, err = s.store.FindLicenseByKey(ctx, in.LicenseKey)
+		if err != nil {
+			return nil, trialError(err)
+		}
+	}
+	if err := s.checkTrialDevice(ctx, lic, in.Identifier); err != nil {
+		return nil, err
+	}
 	if err := s.assertUsable(lic); err != nil {
 		return nil, err
 	}
@@ -319,7 +345,7 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 	// non-existent-key path returns, so the endpoint can't be used to probe
 	// which license_key strings are real. Paid users learn lifecycle state
 	// via email + the (session-auth) portal, not via this routine call.
-	if err := firstErr(s.assertUsable(lic), seatPaused(lic)); err != nil {
+	if err := firstErr(s.assertUsable(lic), seatPaused(lic), s.checkTrialDevice(ctx, lic, in.Identifier)); err != nil {
 		locked := s.recordFailure(in.IPAddress)
 		middleware.LicenseVerifications.WithLabelValues(lic.ProductID, "unusable").Inc()
 		if locked != nil {

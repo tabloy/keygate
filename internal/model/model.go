@@ -134,6 +134,9 @@ type Product struct {
 	Slug string `bun:",notnull,unique" json:"slug"`
 	Type string `bun:",notnull" json:"type"`
 
+	DeviceTrialEnforcement bool `bun:",notnull,default:false" json:"device_trial_enforcement"`
+	KeylessTrials          bool `bun:",notnull,default:false" json:"keyless_trials"`
+
 	// LicensePrefix is the first segment of the keys this product
 	// issues, 2 to 8 uppercase letters or digits. Changing it applies
 	// to new keys only: keys are found by their whole value, so the
@@ -563,6 +566,9 @@ const (
 	StatusSuspended = "suspended"
 	StatusRevoked   = "revoked"
 )
+
+// StatusTrialPending represents an email-verified trial awaiting device activation.
+const StatusTrialPending = "trial_pending"
 
 // SignupSourceSelf marks a licence claimed through self sign-up
 // (License.SignupSource).

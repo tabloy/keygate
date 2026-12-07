@@ -22,6 +22,7 @@ type Config struct {
 
 	JWTSecret         string
 	LicenseSigningKey string
+	TrialDeviceSecret string
 
 	StripeSecretKey     string
 	StripeWebhookSecret string
@@ -128,6 +129,7 @@ func Load() (*Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 
 		JWTSecret:         os.Getenv("JWT_SECRET"),
+		TrialDeviceSecret: os.Getenv("TRIAL_DEVICE_SECRET"),
 		LicenseSigningKey: os.Getenv("LICENSE_SIGNING_KEY"),
 
 		StripeSecretKey:     os.Getenv("STRIPE_SECRET_KEY"),
@@ -183,6 +185,9 @@ func Load() (*Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	if cfg.TrialDeviceSecret != "" && len(cfg.TrialDeviceSecret) < 32 {
+		return nil, fmt.Errorf("TRIAL_DEVICE_SECRET must be at least 32 characters")
 	}
 	if cfg.JWTSecret == "" {
 		return nil, fmt.Errorf("JWT_SECRET is required")

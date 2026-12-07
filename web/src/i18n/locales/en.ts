@@ -104,6 +104,8 @@ const en = {
   "products.licensePrefix": "License key prefix",
   "products.licensePrefixHint":
     "Every license key this product issues starts with it. 2 to 8 letters or numbers. For example:",
+  "products.deviceTrials": "Limit trials to one per device",
+  "products.keylessTrials": "Allow keyless trials",
   "products.licensePrefixChange":
     "Applies to licenses issued from now on. Keys already issued keep their prefix and keep working.",
   "products.empty": "No products yet",
@@ -674,6 +676,8 @@ const en = {
   "signup.full":
     "This plan has taken all the sign-ups it accepts today. Try again tomorrow, or sign in if you already have a license.",
   "signup.signIn": "Sign in",
+  "signup.pendingTitle": "Your trial key is ready",
+  "signup.pendingBody": "Use the key we sent to {email} in the app. Your trial starts when you activate it.",
   "signup.trialSubtitle": "Start a {days}-day {product} trial. Confirm your email and we'll send you the key.",
   "signup.loadFailed": "Couldn't load the sign-up form. Please try again in a moment.",
   "signup.openAccount": "Open my account",
@@ -891,6 +895,7 @@ const en = {
 
   // Status values
   "status.active": "Active",
+  "status.trial_pending": "Pending activation",
   "status.trialing": "Trialing",
   "status.past_due": "Past Due",
   "status.canceled": "Canceled",

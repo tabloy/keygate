@@ -27,7 +27,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState("")
   const [code, setCode] = useState("")
   const [consent, setConsent] = useState(false)
-  const [result, setResult] = useState<"created" | "existing" | "inactive">("created")
+  const [result, setResult] = useState<"created" | "existing" | "inactive" | "pending">("created")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   // The plan took all its sign-ups for today; customers who already
@@ -86,7 +86,13 @@ export default function SignupPage() {
       const r = await signup.verify(checkoutId, email, code, consent, info?.consent_text ?? "")
       // The address's one claim may have been revoked or have run out:
       // "you already have it" would send them to a licence that is dead.
-      setResult(r.status === "existing" && r.license_usable === false ? "inactive" : r.status)
+      setResult(
+        r.license_status === "trial_pending"
+          ? "pending"
+          : r.status === "existing" && r.license_usable === false
+            ? "inactive"
+            : r.status,
+      )
       setStep("done")
       await refetch()
     } catch (err) {

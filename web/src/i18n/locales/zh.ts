@@ -102,6 +102,8 @@ const zh = {
   "products.slug": "标识符",
   "products.licensePrefix": "许可证密钥前缀",
   "products.licensePrefixHint": "本产品签发的许可证密钥都以它开头，2 到 8 位字母或数字。例如：",
+  "products.deviceTrials": "每台设备仅限试用一次",
+  "products.keylessTrials": "允许无密钥试用",
   "products.licensePrefixChange": "只对之后签发的许可证生效，已签发的密钥保留原前缀，照常可用。",
   "products.empty": "暂无产品",
   "products.deleteConfirm": "此操作不可撤销。已有许可证的产品无法删除。",
@@ -647,6 +649,8 @@ const zh = {
   "signup.inactiveBody": "{email} 已领取过此产品的许可证，但该许可证已失效。如有疑问，请联系我们。",
   "signup.full": "此套餐今天的注册名额已满。请明天再试；如果您已有许可证，请直接登录。",
   "signup.signIn": "登录",
+  "signup.pendingTitle": "你的试用密钥已就绪",
+  "signup.pendingBody": "请在应用中使用发送至 {email} 的密钥。激活后开始试用。",
   "signup.trialSubtitle": "开始 {days} 天的 {product} 试用。确认您的邮箱后，我们会将密钥发送给您。",
   "signup.loadFailed": "无法加载注册表单，请稍后再试。",
   "signup.openAccount": "打开我的账户",
@@ -853,6 +857,7 @@ const zh = {
 
   // Status values
   "status.active": "活跃",
+  "status.trial_pending": "待激活",
   "status.trialing": "试用中",
   "status.past_due": "逾期",
   "status.canceled": "已取消",

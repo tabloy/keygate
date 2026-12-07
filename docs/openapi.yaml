@@ -255,6 +255,59 @@ tags:
     description: Events Keygate posts to your webhook endpoints
 
 paths:
+  /trial/start:
+    post:
+      summary: Start or restore a keyless device trial
+      description: |
+        Requires keyless trials to be enabled for the product. Send the same
+        stable identifier on subsequent calls. Restoring the original trial
+        does not extend its expiration or count toward the daily cap.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, identifier]
+              properties:
+                plan_id:
+                  type: string
+                  description: ID of an active, eligible trial plan.
+                identifier:
+                  type: string
+                  maxLength: 256
+                  description: Stable device identifier, also used by the app for email trial activation.
+      responses:
+        '200':
+          description: Trial access with the original expiration time.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [status, license_id, token, trial_expires_at]
+                    properties:
+                      status:
+                        type: string
+                        enum: [activated, already_activated]
+                      license_id:
+                        type: string
+                      token:
+                        type: string
+                      trial_expires_at:
+                        type: string
+                        format: date-time
+        '400':
+          description: Invalid request.
+        '403':
+          description: TRIAL_UNAVAILABLE.
+        '409':
+          description: TRIAL_ALREADY_USED.
+        '429':
+          description: Rate limit or TRIAL_CAP_REACHED.
   /config:
     get:
       tags: [Site]

@@ -277,6 +277,8 @@ function ProductDialog({
     type: string
     feed_license_required?: boolean
     download_url?: string
+    device_trial_enforcement?: boolean
+    keyless_trials?: boolean
   }) => void
   loading: boolean
   title: string
@@ -287,6 +289,8 @@ function ProductDialog({
   const [licensePrefix, setLicensePrefix] = useState(product?.license_prefix || "KG")
   const [type, setType] = useState(product?.type || "desktop")
   const [downloadURL, setDownloadURL] = useState(product?.download_url ?? "")
+  const [deviceTrials, setDeviceTrials] = useState(product?.device_trial_enforcement ?? false)
+  const [keylessTrials, setKeylessTrials] = useState(product?.keyless_trials ?? false)
 
   // Update settings live in Releases. The one exception is a saas
   // product becoming one that ships releases while a plan of it sells
@@ -310,6 +314,12 @@ function ProductDialog({
       type,
       download_url: downloadURL.trim(),
       ...(needsGate && { feed_license_required: true }),
+      ...(product && (type !== "saas" && deviceTrials) !== !!product.device_trial_enforcement && {
+        device_trial_enforcement: type !== "saas" && deviceTrials,
+      }),
+      ...(product && (type !== "saas" && deviceTrials && keylessTrials) !== !!product.keyless_trials && {
+        keyless_trials: type !== "saas" && deviceTrials && keylessTrials,
+      }),
     })
   }
 
@@ -393,6 +403,20 @@ function ProductDialog({
                 />
               </div>
             </div>
+            {product && type !== "saas" && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={deviceTrials} onChange={(e) => setDeviceTrials(e.target.checked)} />
+                  {t("products.deviceTrials")}
+                </label>
+                {deviceTrials && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={keylessTrials} onChange={(e) => setKeylessTrials(e.target.checked)} />
+                    {t("products.keylessTrials")}
+                  </label>
+                )}
+              </div>
+            )}
             {needsGate && <p className="text-xs text-muted-foreground">{t("products.feedGateOnTypeChange")}</p>}
             <div className="space-y-2">
               <Label htmlFor="product-download-url">{t("products.downloadURL")}</Label>

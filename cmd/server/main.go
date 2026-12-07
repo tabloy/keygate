@@ -285,6 +285,7 @@ func main() {
 		os.Exit(1)
 	}
 	licenseSvc := service.NewLicenseService(db, licenseSigningPriv, logger, bf, webhookSvc)
+	licenseSvc.SetTrialDeviceSecret(cfg.TrialDeviceSecret)
 	usageSvc := service.NewUsageService(db, webhookSvc, emailSvc, logger, cfg.QuotaWarningThreshold)
 	seatSvc := service.NewSeatService(db, webhookSvc, emailSvc, logger, cfg.BaseURL)
 	entitlementSvc := service.NewEntitlementService(db, logger)
@@ -795,6 +796,8 @@ func main() {
 		lic.POST("/download", releasePublicH.Download)
 	}
 
+	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", 20, time.Minute), licenseH.StartTrial)
+
 	// Public invite acceptance — the token is proof of email
 	// ownership (we mailed it to the invitee), so no session auth
 	// is required, but we DO want rate limiting against token
@@ -1124,6 +1127,8 @@ func main() {
 		admin.GET("/products/:id", adminH.GetProduct)
 		admin.POST("/products", adminH.CreateProduct)
 		admin.PUT("/products/:id", adminH.UpdateProduct)
+		admin.GET("/products/:id/trial-claims", adminH.ListTrialClaims)
+		admin.POST("/products/:id/trial-claims/:claim_id/reset", adminH.ResetTrialClaim)
 		admin.DELETE("/products/:id", adminH.DeleteProduct)
 
 		admin.GET("/plans", adminH.ListPlans)

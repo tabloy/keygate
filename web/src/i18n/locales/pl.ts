@@ -107,6 +107,8 @@ const pl = {
   "products.licensePrefix": "Prefiks klucza licencyjnego",
   "products.licensePrefixHint":
     "Każdy klucz licencyjny wydany dla tego produktu zaczyna się od niego. 2 do 8 liter lub cyfr. Na przykład:",
+  "products.deviceTrials": "Ogranicz okres próbny do jednego na urządzenie",
+  "products.keylessTrials": "Zezwalaj na okresy próbne bez klucza",
   "products.licensePrefixChange":
     "Dotyczy licencji wydawanych od teraz. Już wydane klucze zachowują swój prefiks i działają dalej.",
   "products.empty": "Brak produktów",
@@ -689,6 +691,8 @@ const pl = {
   "signup.full":
     "Ten plan wykorzystał już wszystkie dzisiejsze rejestracje. Spróbuj ponownie jutro albo zaloguj się, jeśli masz już licencję.",
   "signup.signIn": "Zaloguj się",
+  "signup.pendingTitle": "Twój klucz próbny jest gotowy",
+  "signup.pendingBody": "Użyj w aplikacji klucza wysłanego na adres {email}. Okres próbny zacznie się po aktywacji.",
   "signup.trialSubtitle": "Zacznij {days}-dniowy okres próbny {product}. Potwierdź swój e-mail, a my wyślemy Ci klucz.",
   "signup.loadFailed": "Nie udało się wczytać formularza rejestracji. Spróbuj ponownie za chwilę.",
   "signup.openAccount": "Otwórz moje konto",
@@ -911,6 +915,7 @@ const pl = {
 
   // Status values
   "status.active": "Aktywna",
+  "status.trial_pending": "Oczekuje na aktywację",
   "status.trialing": "W okresie próbnym",
   "status.past_due": "Zaległa",
   "status.canceled": "Anulowana",

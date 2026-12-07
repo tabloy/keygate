@@ -786,6 +786,8 @@ export interface Product {
   slug: string
   type: string
   license_prefix: string
+  device_trial_enforcement?: boolean
+  keyless_trials?: boolean
   minimum_supported_version?: string
   minimum_supported_message?: string
   require_signing: boolean

@@ -737,15 +737,15 @@ func (s *Store) CreateLicense(ctx context.Context, l *model.License) error {
 // CreateLicenseWithSubscription creates a license and, for subscription/trial plans,
 // a subscription record in a single transaction to prevent orphan records.
 func (s *Store) CreateLicenseWithSubscription(ctx context.Context, l *model.License, plan *model.Plan) error {
-	return s.createLicenseWithSubscription(ctx, l, plan, nil)
+	return s.createLicenseWithSubscription(ctx, l, plan, nil, nil)
 }
 
 // createLicenseWithSubscription is CreateLicenseWithSubscription with
-// an optional guard, run on the transaction once the plan and product
-// rows are locked and before anything is written; an error from it
-// rolls the whole write back.
+// an optional guard after locking the plan and product, and an optional
+// callback after inserting the license and subscription. Both run in
+// the same transaction as the inserts.
 func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.License, plan *model.Plan,
-	guard func(ctx context.Context, tx bun.Tx) error) error {
+	guard, afterInsert func(ctx context.Context, tx bun.Tx) error) error {
 	if err := s.prepareLicenseForInsert(l); err != nil {
 		return err
 	}
@@ -846,7 +846,7 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 		return err
 	}
 
-	if plan != nil && (planType == "subscription" || planType == "trial") {
+	if plan != nil && l.Status != model.StatusTrialPending && (planType == "subscription" || planType == "trial") {
 		sub := &model.Subscription{
 			ID:        newID(),
 			LicenseID: l.ID,
@@ -858,12 +858,21 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			sub.TrialStart = &now
 			until := now.Add(time.Duration(planTrialDays) * 24 * time.Hour)
 			sub.TrialEnd = &until
+			if afterInsert != nil {
+				sub.TrialStart = &l.ValidFrom
+				sub.TrialEnd = l.ValidUntil
+			}
 		}
 		if _, err := tx.NewInsert().Model(sub).Exec(ctx); err != nil {
 			return err
 		}
 	}
 
+	if afterInsert != nil {
+		if err := afterInsert(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -1594,10 +1603,14 @@ func FindPlanByIDIn(ctx context.Context, db bun.IDB, id string) (*model.Plan, er
 // ─── Activation ───
 
 func (s *Store) CreateActivation(ctx context.Context, a *model.Activation) error {
+	return createActivationIn(ctx, s.DB, a)
+}
+
+func createActivationIn(ctx context.Context, db bun.IDB, a *model.Activation) error {
 	if a.ID == "" {
 		a.ID = newID()
 	}
-	_, err := s.DB.NewInsert().Model(a).Exec(ctx)
+	_, err := db.NewInsert().Model(a).Exec(ctx)
 	return err
 }
 

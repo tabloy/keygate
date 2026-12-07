@@ -181,7 +181,7 @@ export default function PortalAccountPage() {
                     <p className="font-medium text-sm">{lic.product?.name || "License"}</p>
                     <p className="text-xs text-muted-foreground">
                       {lic.plan?.name} &middot; {lic.valid_until ? `${t("licenses.validUntil")} ` : ""}
-                      {formatLicenseExpiry(lic.valid_until, t)}
+                      {lic.status === "trial_pending" ? t("status.trial_pending") : formatLicenseExpiry(lic.valid_until, t)}
                     </p>
                   </div>
                   <Badge className={statusColor(lic.status)}>{t(`status.${lic.status}` as TranslationKeys)}</Badge>

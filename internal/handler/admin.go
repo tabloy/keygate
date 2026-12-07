@@ -680,6 +680,8 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		FeedLicenseRequired     *bool   `json:"feed_license_required"`
 		DownloadURL             *string `json:"download_url"`
 		LicensePrefix           *string `json:"license_prefix"`
+		DeviceTrialEnforcement  *bool   `json:"device_trial_enforcement"`
+		KeylessTrials           *bool   `json:"keyless_trials"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request body")
@@ -762,6 +764,22 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		}
 		p.Type = req.Type
 		cols = append(cols, "type")
+	}
+	if req.DeviceTrialEnforcement != nil {
+		p.DeviceTrialEnforcement = *req.DeviceTrialEnforcement
+		cols = append(cols, "device_trial_enforcement")
+	}
+	if req.KeylessTrials != nil {
+		p.KeylessTrials = *req.KeylessTrials
+		cols = append(cols, "keyless_trials")
+	}
+	if p.KeylessTrials && !p.DeviceTrialEnforcement {
+		response.BadRequest(c, "keyless trials require device trial enforcement")
+		return
+	}
+	if p.DeviceTrialEnforcement && !model.ProductSupports(p.Type, model.CapActivations) {
+		response.BadRequest(c, "device trials require a product that supports activation")
+		return
 	}
 	if req.MinimumSupportedVersion != nil {
 		v := strings.TrimSpace(*req.MinimumSupportedVersion)
