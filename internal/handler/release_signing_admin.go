@@ -140,13 +140,22 @@ func (h *ReleaseSigningAdminHandler) List(c *gin.Context) {
 // Returns the active public key as a PEM document for direct download.
 // Operators embed this file in their client app source tree (e.g.
 // public_key.pem next to Sparkle's Info.plist or Tauri's tauri.conf.json).
+//
+// ?format=raw (default) is the historical "ED25519 PUBLIC KEY" block with the
+// raw 32-byte key. ?format=spki returns a standard SubjectPublicKeyInfo
+// "PUBLIC KEY" block that OpenSSL and common crypto libraries can parse.
 func (h *ReleaseSigningAdminHandler) DownloadPublicKey(c *gin.Context) {
 	productID := c.Param("id")
+	format := service.PublicKeyFormat(c.DefaultQuery("format", string(service.PublicKeyFormatRaw)))
+	if format != service.PublicKeyFormatRaw && format != service.PublicKeyFormatSPKI {
+		response.BadRequest(c, "format must be raw or spki")
+		return
+	}
 	if _, err := h.store.FindProductByID(c.Request.Context(), productID); err != nil {
 		response.NotFound(c, "product not found")
 		return
 	}
-	pemBytes, err := h.svc.ExportPublicKeyPEM(c.Request.Context(), productID)
+	pemBytes, err := h.svc.ExportPublicKeyPEMFormat(c.Request.Context(), productID, format)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrSigningKeyMissing):
