@@ -39,7 +39,7 @@ whatever that consumer requires. They are the only exceptions above.
 | `GET /releases/:slug/feed.json` | a Velopack asset feed, `{"Assets": [...]}` |
 | `GET /releases/:slug/velopack/[:platform/]:file` | the same feed at the URL Velopack builds, or a `302` to a package |
 | `GET /releases/:slug/upgrade.json` | a bare Tauri manifest, or `204` when there is no update |
-| `GET /admin/products/:id/signing-key/public.pem` | the PEM itself |
+| `GET /admin/products/:id/signing-key/public.pem` | the PEM itself (`?format=raw` default, `?format=spki` for a standard SubjectPublicKeyInfo block) |
 | `GET /admin/licenses/export` | a CSV file, or a bare JSON array with `format=json`, as an attachment |
 | `POST /webhook/stripe` | `{"received": …}`, for Stripe; **errors are not the envelope either** |
 | `GET /pay/:checkout_id` | a 302 to Stripe, plain text on error; outside `/api/` |

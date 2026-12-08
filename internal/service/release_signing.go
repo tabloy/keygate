@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
@@ -233,6 +234,20 @@ func (s *ReleaseSigningService) ExportPublicKeyTauri(ctx context.Context, produc
 	return wrapped, nil
 }
 
+// PublicKeyFormat selects the PEM encoding of an exported public key.
+type PublicKeyFormat string
+
+const (
+	// PublicKeyFormatRaw is the historical encoding: the raw 32-byte
+	// key under a custom "ED25519 PUBLIC KEY" block. It is the default
+	// so existing clients keep working.
+	PublicKeyFormatRaw PublicKeyFormat = "raw"
+	// PublicKeyFormatSPKI is the standard RFC 5280 / RFC 8410
+	// SubjectPublicKeyInfo DER under a "PUBLIC KEY" block, readable by
+	// OpenSSL and by x509.ParsePKIXPublicKey.
+	PublicKeyFormatSPKI PublicKeyFormat = "spki"
+)
+
 // ExportPublicKeyPEM returns the active public key as a PEM-encoded
 // document suitable for embedding in client apps (Sparkle, Tauri).
 //
@@ -246,8 +261,15 @@ func (s *ReleaseSigningService) ExportPublicKeyTauri(ctx context.Context, produc
 //	-----END ED25519 PUBLIC KEY-----
 //
 // We use a custom block type rather than SPKI because Sparkle's edSignature
-// docs recommend the raw 32-byte key, not the X.509 envelope.
+// docs recommend the raw 32-byte key, not the X.509 envelope. Use
+// ExportPublicKeyPEMFormat with PublicKeyFormatSPKI for the standard form.
 func (s *ReleaseSigningService) ExportPublicKeyPEM(ctx context.Context, productID string) ([]byte, error) {
+	return s.ExportPublicKeyPEMFormat(ctx, productID, PublicKeyFormatRaw)
+}
+
+// ExportPublicKeyPEMFormat is ExportPublicKeyPEM with a choice of
+// encoding. An empty format means PublicKeyFormatRaw.
+func (s *ReleaseSigningService) ExportPublicKeyPEMFormat(ctx context.Context, productID string, format PublicKeyFormat) ([]byte, error) {
 	if s == nil || s.store == nil {
 		return nil, ErrSigningDisabled
 	}
@@ -262,11 +284,26 @@ func (s *ReleaseSigningService) ExportPublicKeyPEM(ctx context.Context, productI
 	if err != nil {
 		return nil, fmt.Errorf("decode stored public key: %w", err)
 	}
+	return encodePublicKeyPEM(rawKey, format)
+}
+
+// encodePublicKeyPEM wraps a raw Ed25519 public key in PEM.
+func encodePublicKeyPEM(rawKey []byte, format PublicKeyFormat) ([]byte, error) {
 	if len(rawKey) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("stored public key has wrong length: %d", len(rawKey))
 	}
-	pemBlock := &pem.Block{Type: "ED25519 PUBLIC KEY", Bytes: rawKey}
-	return pem.EncodeToMemory(pemBlock), nil
+	switch format {
+	case "", PublicKeyFormatRaw:
+		return pem.EncodeToMemory(&pem.Block{Type: "ED25519 PUBLIC KEY", Bytes: rawKey}), nil
+	case PublicKeyFormatSPKI:
+		der, err := x509.MarshalPKIXPublicKey(ed25519.PublicKey(rawKey))
+		if err != nil {
+			return nil, fmt.Errorf("marshal public key: %w", err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
+	default:
+		return nil, fmt.Errorf("unknown public key format %q", format)
+	}
 }
 
 // ─── Signing ───

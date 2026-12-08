@@ -437,3 +437,32 @@ func TestDeletePlanWithLicences(t *testing.T) {
 		t.Fatalf("the plan is gone: %v", err)
 	}
 }
+
+// POST /admin/plans must treat max_activations like PUT does: omitted
+// takes the default (3), an explicit 0 is stored as 0 (no devices).
+func TestCreatePlanMaxActivationsZero(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	n := 0
+	create := func(extra string) int {
+		n++
+		body := `{"product_id":"` + f.prodA.ID + `","name":"MA ` + strconv.Itoa(n) + `","license_type":"perpetual",` +
+			`"slug":"ma-` + strconv.Itoa(n) + `-` + f.suffix + `"` + extra + `}`
+		status, out := f.call(h.CreatePlan, http.MethodPost, "/admin/plans", body, nil)
+		if status != http.StatusOK && status != http.StatusCreated {
+			t.Fatalf("create plan: %d %v", status, out)
+		}
+		data, _ := out["data"].(map[string]any)
+		v, _ := data["max_activations"].(float64)
+		return int(v)
+	}
+	if got := create(``); got != 3 {
+		t.Errorf("omitted max_activations = %d, want default 3", got)
+	}
+	if got := create(`,"max_activations":0`); got != 0 {
+		t.Errorf("explicit max_activations 0 = %d, want 0", got)
+	}
+	if got := create(`,"max_activations":5`); got != 5 {
+		t.Errorf("max_activations 5 = %d, want 5", got)
+	}
+}
