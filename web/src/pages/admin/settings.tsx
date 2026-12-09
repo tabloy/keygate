@@ -65,7 +65,7 @@ const EMAIL_NOTIFY_GROUPS = [
     kinds: ["license_expired", "trial_expired", "license_suspended", "subscription_canceled", "plan_changed"],
   },
   { group: "billing", kinds: ["payment_failed", "payment_recovered", "payment_action_required"] },
-  { group: "usage", kinds: ["quota_warning", "welcome"] },
+  { group: "usage", kinds: ["quota_warning", "activation_limit_reached", "welcome"] },
 ] as const
 
 type EmailNotifyKind = (typeof EMAIL_NOTIFY_GROUPS)[number]["kinds"][number]
@@ -73,6 +73,11 @@ type EmailNotifyKey = `email_notify_${EmailNotifyKind}`
 const notifyKey = (kind: EmailNotifyKind): EmailNotifyKey => `email_notify_${kind}`
 // Derived from the groups, so a kind cannot be shown without being saved.
 const EMAIL_NOTIFY_KEYS: EmailNotifyKey[] = EMAIL_NOTIFY_GROUPS.flatMap((g) => g.kinds.map(notifyKey))
+// Emails added after installs were already running stay off until turned
+// on; mirrors service.DefaultOffEmails.
+const DEFAULT_OFF_EMAILS: ReadonlySet<EmailNotifyKind> = new Set(["activation_limit_reached"])
+const notifyOn = (kind: EmailNotifyKind, value: string | undefined) =>
+  DEFAULT_OFF_EMAILS.has(kind) ? value === "true" : value !== "false"
 
 // The webhook event fired alongside an email at the same moment, where
 // there is one: an install that turns the email off can send its own
@@ -87,13 +92,19 @@ const EMAIL_NOTIFY_WEBHOOK: Partial<Record<EmailNotifyKind, string>> = {
   payment_failed: "license.payment_failed",
   payment_recovered: "license.payment_recovered",
   quota_warning: "quota.warning",
+  activation_limit_reached: "activation.limit_reached",
 }
 
 // What an unset key means, so undoing an edit leaves the form clean:
 // an email switch is on, the reminder days are the server's default.
 const SETTING_DEFAULTS: Partial<Record<string, string>> = {
   expiry_reminder_days: DEFAULT_REMINDER_DAYS.join(","),
-  ...Object.fromEntries(EMAIL_NOTIFY_KEYS.map((k) => [k, "true"])),
+  ...Object.fromEntries(
+    EMAIL_NOTIFY_GROUPS.flatMap((g) => g.kinds).map((k) => [
+      notifyKey(k),
+      DEFAULT_OFF_EMAILS.has(k) ? "false" : "true",
+    ]),
+  ),
 }
 const effective = (key: string, value: string | undefined) => (value ?? "") || (SETTING_DEFAULTS[key] ?? "")
 
@@ -573,15 +584,14 @@ export default function SettingsPage() {
                   <legend className="mb-1 text-sm font-medium">{t(`settings.autoEmailsGroup.${group}`)}</legend>
                   {kinds.map((kind) => {
                     const key = notifyKey(kind)
-                    const enabled = form[key] !== "false"
+                    const enabled = notifyOn(kind, form[key])
                     return (
                       <div key={kind} className="space-y-2">
                         <div className="flex items-center gap-3">
                           <input
                             type="checkbox"
                             id={key}
-                            // Unset means on: only "false" turns an email off.
-                            checked={form[key] !== "false"}
+                            checked={enabled}
                             onChange={(e) => set(key, e.target.checked ? "true" : "false")}
                             className="h-4 w-4 rounded border-input accent-primary"
                           />

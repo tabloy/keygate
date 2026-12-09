@@ -17,13 +17,14 @@ import (
 // like emailTemplates.
 func renderers(s *EmailService) map[string]func() (string, string) {
 	return map[string]func() (string, string){
-		"license_created":   func() (string, string) { return s.RenderLicenseCreated("App", "Pro", "KG-1", "https://d.example") },
-		"license_expiring":  func() (string, string) { return s.RenderLicenseExpiring("App", "KG-1", "2026-01-01", 3, true, "Free") },
-		"updates_ending":    func() (string, string) { return s.RenderUpdatesEnding("App", "KG-1", "2026-01-01") },
-		"license_expired":   func() (string, string) { return s.RenderLicenseExpired("App") },
-		"trial_expired":     func() (string, string) { return s.RenderTrialExpired("App", "Free") },
-		"license_suspended": func() (string, string) { return s.RenderLicenseSuspended("App", "abuse") },
-		"quota_warning":     func() (string, string) { return s.RenderQuotaWarning("App", "api_calls", 80, 100, 80) },
+		"license_created":          func() (string, string) { return s.RenderLicenseCreated("App", "Pro", "KG-1", "https://d.example") },
+		"license_expiring":         func() (string, string) { return s.RenderLicenseExpiring("App", "KG-1", "2026-01-01", 3, true, "Free") },
+		"updates_ending":           func() (string, string) { return s.RenderUpdatesEnding("App", "KG-1", "2026-01-01") },
+		"license_expired":          func() (string, string) { return s.RenderLicenseExpired("App") },
+		"trial_expired":            func() (string, string) { return s.RenderTrialExpired("App", "Free") },
+		"license_suspended":        func() (string, string) { return s.RenderLicenseSuspended("App", "abuse") },
+		"quota_warning":            func() (string, string) { return s.RenderQuotaWarning("App", "api_calls", 80, 100, 80) },
+		"activation_limit_reached": func() (string, string) { return s.RenderActivationLimitReached("App", 3) },
 		"seat_invite": func() (string, string) {
 			return s.RenderSeatInvite("App", "a@example.com", "https://x.example/accept?token=t", "https://d.example")
 		},
