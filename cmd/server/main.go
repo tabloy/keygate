@@ -1131,7 +1131,6 @@ func main() {
 		admin.GET("/products/:id/trial-claims", adminH.ListTrialClaims)
 		admin.POST("/products/:id/trial-claims/:claim_id/reset", adminH.ResetTrialClaim)
 		admin.DELETE("/products/:id", adminH.DeleteProduct)
-		admin.DELETE("/licenses/:id", adminH.DeleteLicense)
 
 		admin.GET("/plans", adminH.ListPlans)
 		admin.GET("/plans/:id", adminH.GetPlan)

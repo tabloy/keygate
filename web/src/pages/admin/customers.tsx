@@ -1,6 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Eye, Search } from "lucide-react"
 import { useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -19,16 +20,41 @@ import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type TranslationKeys, useI18n } from "@/i18n"
 import type { UserDetail } from "@/lib/api"
-import { admin } from "@/lib/api"
+import { admin, errorCode } from "@/lib/api"
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
-import { LicenseDetail } from "@/pages/admin/licenses"
+
+const CUSTOMER_TABS = ["overview", "licenses", "subscriptions", "activity"] as const
 
 export default function CustomersPage() {
   const { t } = useI18n()
   const [page, setPage] = useState(0)
   const [search, setSearch] = useState("")
   const limit = 30
-  const [viewingUser, setViewingUser] = useState<string | null>(null)
+  // The open customer and its tab live in the URL (?id=&tab=), so
+  // going back from a license opened here lands where it was opened.
+  const [params, setParams] = useSearchParams()
+  const viewingUser = params.get("id")
+  const setViewingUser = (id: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (id) next.set("id", id)
+        else next.delete("id")
+        next.delete("tab")
+        return next
+      },
+      { replace: !id },
+    )
+  const setTab = (tab: string) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (tab === "overview") next.delete("tab")
+        else next.set("tab", tab)
+        return next
+      },
+      { replace: true },
+    )
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "users", search, page],
@@ -125,6 +151,8 @@ export default function CustomersPage() {
 
       <CustomerDetailDialog
         userId={viewingUser}
+        tab={CUSTOMER_TABS.find((k) => k === params.get("tab")) ?? "overview"}
+        onTabChange={setTab}
         open={!!viewingUser}
         onOpenChange={(open) => {
           if (!open) setViewingUser(null)
@@ -136,61 +164,56 @@ export default function CustomersPage() {
 
 function CustomerDetailDialog({
   userId,
+  tab,
+  onTabChange,
   open,
   onOpenChange,
 }: {
   userId: string | null
+  tab: string
+  onTabChange: (tab: string) => void
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useI18n()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["admin", "user-detail", userId],
     queryFn: () => admin.getUserDetail(userId!),
     enabled: !!userId,
+    // Shown from cache, then read again: a license changed on the
+    // licenses page (key rotated, seats) must not show stale here.
+    refetchOnMount: "always",
   })
 
   const detail: UserDetail | undefined = data
 
-  // A licence opened from this customer's list, shown over the customer
-  // (inside this dialog, so Escape closes only the licence).
-  const qc = useQueryClient()
-  const [openLicense, setOpenLicense] = useState<string | null>(null)
-  // A row click that ends a text selection (copying an email or id) is
-  // not a request to open the licence.
-  const openFromRow = (id: string) => {
-    if (window.getSelection()?.toString()) return
-    setOpenLicense(id)
-  }
-  const closeLicense = () => {
-    setOpenLicense(null)
-    // Key rotation and seat changes don't refresh this customer's query
-    // themselves; the key hint and roles here must not go stale.
-    qc.invalidateQueries({ queryKey: ["admin", "user-detail", userId] })
-  }
-
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) setOpenLicense(null)
-        onOpenChange(o)
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl h-[min(760px,85vh)]">
         <DialogHeader>
           <DialogTitle>{t("customers.detail")}</DialogTitle>
-          <DialogDescription>{detail?.user?.email || t("common.loading")}</DialogDescription>
+          <DialogDescription>{detail?.user?.email || (error ? "" : t("common.loading"))}</DialogDescription>
         </DialogHeader>
         {/* Fixed height; the tab bar stays put and each tab scrolls. */}
         <DialogBody className="flex flex-col overflow-hidden">
-          {isLoading || !detail ? (
+          {error && !detail ? (
+            // Opened from a link (?id=) to a customer that does not exist, or the
+            // read failed: say so rather than load forever.
+            <div role="alert" className="space-y-3 py-4">
+              <p className="text-sm text-destructive">
+                {errorCode(error) === "NOT_FOUND" ? t("customers.notFound") : error.message}
+              </p>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                {t("common.close")}
+              </Button>
+            </div>
+          ) : isLoading || !detail ? (
             <div className="space-y-4">
               <div className="h-24 bg-muted rounded-lg animate-pulse" />
               <div className="h-48 bg-muted rounded-lg animate-pulse" />
             </div>
           ) : (
-            <Tabs defaultValue="overview" className="flex min-h-0 flex-1 flex-col">
+            <Tabs value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col">
               <TabsList className="shrink-0">
                 <TabsTrigger value="overview">{t("customers.overview")}</TabsTrigger>
                 <TabsTrigger value="licenses">{t("customers.licenses")}</TabsTrigger>
@@ -256,7 +279,7 @@ function CustomerDetailDialog({
                 {(detail.licenses || []).length === 0 && (detail.memberships || []).length === 0 ? (
                   <Card>
                     <CardContent className="py-8">
-                      <p className="text-sm text-muted-foreground text-center">No licenses found.</p>
+                      <p className="text-sm text-muted-foreground text-center">{t("customers.noLicenses")}</p>
                     </CardContent>
                   </Card>
                 ) : (
@@ -270,12 +293,11 @@ function CustomerDetailDialog({
                         <DataTableHead>{t("licenses.licenseKey")}</DataTableHead>
                         <DataTableHead>{t("licenses.validUntil")}</DataTableHead>
                         <DataTableHead>{t("common.created")}</DataTableHead>
-                        <DataTableHead className="text-right">{t("common.actions")}</DataTableHead>
                       </DataTableRow>
                     </DataTableHeader>
                     <DataTableBody>
                       {detail.licenses.map((l) => (
-                        <DataTableRow key={l.id} className="cursor-pointer" onClick={() => openFromRow(l.id)}>
+                        <DataTableRow key={l.id}>
                           <DataTableCell className="font-medium">{l.product?.name || l.product_id}</DataTableCell>
                           <DataTableCell>{l.plan?.name || l.plan_id}</DataTableCell>
                           <DataTableCell>
@@ -290,9 +312,9 @@ function CustomerDetailDialog({
                             {/* Only the tail — the key itself is revealed
                               one at a time from the licenses page, and
                               each reveal is audited. */}
-                            <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                            <LicenseLink id={l.id}>
                               {maskKey(data?.license_key_hints?.[l.id], data?.license_key_prefixes?.[l.id])}
-                            </code>
+                            </LicenseLink>
                           </DataTableCell>
                           <DataTableCell className="text-xs text-muted-foreground">
                             {formatLicenseExpiry(l.valid_until, t)}
@@ -300,31 +322,13 @@ function CustomerDetailDialog({
                           <DataTableCell className="text-xs text-muted-foreground">
                             {formatDate(l.created_at)}
                           </DataTableCell>
-                          <DataTableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              title={t("licenses.detail")}
-                              aria-label={t("licenses.detail")}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setOpenLicense(l.id)
-                              }}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </DataTableCell>
                         </DataTableRow>
                       ))}
                       {/* Licences the customer is a member of: someone
                         else's, used with the customer's own key, shown
                         by its hint. */}
                       {(detail.memberships || []).map((m) => (
-                        <DataTableRow
-                          key={m.id}
-                          className={m.license ? "cursor-pointer" : undefined}
-                          onClick={() => m.license && openFromRow(m.license.id)}
-                        >
+                        <DataTableRow key={m.id}>
                           <DataTableCell className="font-medium">
                             {m.license?.product?.name || m.license?.product_id}
                             <div className="text-xs font-normal text-muted-foreground break-all">
@@ -343,31 +347,21 @@ function CustomerDetailDialog({
                             )}
                           </DataTableCell>
                           <DataTableCell>
-                            <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
-                              {maskKey(data?.member_key_hints?.[m.id], data?.member_key_prefixes?.[m.id])}
-                            </code>
+                            {m.license ? (
+                              <LicenseLink id={m.license.id}>
+                                {maskKey(data?.member_key_hints?.[m.id], data?.member_key_prefixes?.[m.id])}
+                              </LicenseLink>
+                            ) : (
+                              <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                                {maskKey(data?.member_key_hints?.[m.id], data?.member_key_prefixes?.[m.id])}
+                              </code>
+                            )}
                           </DataTableCell>
                           <DataTableCell className="text-xs text-muted-foreground">
                             {formatLicenseExpiry(m.license?.valid_until, t)}
                           </DataTableCell>
                           <DataTableCell className="text-xs text-muted-foreground">
                             {m.license ? formatDate(m.license.created_at) : "-"}
-                          </DataTableCell>
-                          <DataTableCell className="text-right">
-                            {m.license && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                title={t("licenses.detail")}
-                                aria-label={t("licenses.detail")}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  if (m.license) setOpenLicense(m.license.id)
-                                }}
-                              >
-                                <Eye className="h-4 w-4" />
-                              </Button>
-                            )}
                           </DataTableCell>
                         </DataTableRow>
                       ))}
@@ -480,8 +474,23 @@ function CustomerDetailDialog({
             </Tabs>
           )}
         </DialogBody>
-        {openLicense && <LicenseDetail key={openLicense} id={openLicense} onClose={closeLicense} />}
       </DialogContent>
     </Dialog>
+  )
+}
+
+// The key's hint, linking to the license on the licenses page, the one
+// place a license is managed; the back button returns to this customer.
+function LicenseLink({ id, children }: { id: string; children: string }) {
+  const { t } = useI18n()
+  return (
+    <Link
+      to={`/admin/licenses?id=${encodeURIComponent(id)}`}
+      title={t("licenses.detail")}
+      aria-label={`${t("licenses.detail")}: ${children}`}
+      className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono whitespace-nowrap hover:underline"
+    >
+      {children}
+    </Link>
   )
 }

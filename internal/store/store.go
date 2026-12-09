@@ -1438,6 +1438,19 @@ func escapeLike(term string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
 }
 
+// whereLicenseStatus filters a license query by status: one status, or
+// model.StatusFilterCurrent for the licenses that have not ended.
+func whereLicenseStatus(q *bun.SelectQuery, status string) *bun.SelectQuery {
+	switch status {
+	case "":
+		return q
+	case model.StatusFilterCurrent:
+		return q.Where("license.status NOT IN (?)", bun.In(model.EndedStatuses))
+	default:
+		return q.Where("license.status = ?", status)
+	}
+}
+
 func (s *Store) ListLicenses(ctx context.Context, f LicenseListFilter) ([]*model.License, int, error) {
 	sort := f.Sort
 	if sort.Expr == "" {
@@ -1449,9 +1462,7 @@ func (s *Store) ListLicenses(ctx context.Context, f LicenseListFilter) ([]*model
 	if f.ProductID != "" {
 		q = q.Where("license.product_id = ?", f.ProductID)
 	}
-	if f.Status != "" {
-		q = q.Where("license.status = ?", f.Status)
-	}
+	q = whereLicenseStatus(q, f.Status)
 	if f.ExternalCustomerID != "" {
 		q = q.Where("license.external_customer_id = ?", f.ExternalCustomerID)
 	}

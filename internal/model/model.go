@@ -572,6 +572,14 @@ const (
 	StatusRevoked   = "revoked"
 )
 
+// StatusFilterCurrent, as a license list's status filter, keeps the
+// licenses that have not ended: every status but EndedStatuses.
+const StatusFilterCurrent = "current"
+
+// EndedStatuses are the statuses a license ends in; the admin license
+// list leaves them out by default.
+var EndedStatuses = []string{StatusExpired, StatusCanceled, StatusRevoked}
+
 // SignupSourceSelf marks a licence claimed through self sign-up
 // (License.SignupSource).
 const SignupSourceSelf = "self_signup"
@@ -1140,7 +1148,6 @@ const (
 	EventLicenseSuspended        = "license.suspended"
 	EventLicenseReinstated       = "license.reinstated"
 	EventLicenseRevoked          = "license.revoked"
-	EventLicenseDeleted          = "license.deleted"
 	EventLicensePaymentFailed    = "license.payment_failed"
 	EventLicensePaymentRecovered = "license.payment_recovered"
 	EventLicenseQuantityChanged  = "license.quantity_changed"
@@ -1162,7 +1169,7 @@ var WebhookEvents = []string{
 	EventLicenseCreated, EventLicenseActivated, EventLicenseDeactivated,
 	EventLicenseExpiryChanged, EventLicenseUpdatesChanged, EventLicenseExpired,
 	EventLicenseCanceled, EventLicenseSuspended, EventLicenseReinstated,
-	EventLicenseRevoked, EventLicenseDeleted, EventLicensePaymentFailed, EventLicensePaymentRecovered,
+	EventLicenseRevoked, EventLicensePaymentFailed, EventLicensePaymentRecovered,
 	EventLicenseQuantityChanged, EventQuotaWarning, EventQuotaExceeded,
 	EventSeatAdded, EventSeatRemoved, EventPlanChanged, EventReleasePublished, EventReleaseYanked, EventReleaseUnyanked,
 }

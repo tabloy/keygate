@@ -258,11 +258,17 @@ function DataTablePagination({
 
 // ─── Empty State ───
 
-function DataTableEmpty({ colSpan, message }: { colSpan: number; message?: string }) {
+function DataTableEmpty({ colSpan, message, action }: { colSpan: number; message?: string; action?: React.ReactNode }) {
   return (
     <DataTableRow>
-      <DataTableCell colSpan={colSpan} className="h-24 text-center text-muted-foreground">
-        {message || "-"}
+      {/* The cell spans the whole table, which scrolls sideways on a phone:
+        centred, its message (and action) could sit out of view. On a phone
+        it starts at the left and stays there as the table scrolls. */}
+      <DataTableCell colSpan={colSpan} className="h-24 text-left text-muted-foreground sm:text-center">
+        <div className="sticky left-0 inline-block px-2">
+          {message || "-"}
+          {action && <div className="mt-3">{action}</div>}
+        </div>
       </DataTableCell>
     </DataTableRow>
   )
