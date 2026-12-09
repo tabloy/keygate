@@ -59,7 +59,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type TranslationKeys, useI18n } from "@/i18n"
@@ -88,7 +88,9 @@ export default function LicensesPage() {
   const { t, locale } = useI18n()
   const qc = useQueryClient()
   const [productFilter, setProductFilter] = useState<string>("")
-  const [statusFilter, setStatusFilter] = useState<string>("")
+  // Ended licenses (expired, canceled, revoked) stay on record but out
+  // of the way: the list opens on the current ones. "" = every status.
+  const [statusFilter, setStatusFilter] = useState<string>("current")
   const [search, setSearch] = useState("")
   // Reordering reshuffles every page, so the sort state joins the
   // filters that send the pager back to page one.
@@ -210,12 +212,14 @@ export default function LicensesPage() {
             allLabel={t("filter.allProducts")}
             className="flex-1 sm:w-48 sm:flex-none"
           />
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v === "all" ? "" : v)}>
+          <Select value={statusFilter || "all"} onValueChange={(v) => setStatusFilter(v === "all" ? "" : v)}>
             <SelectTrigger className="flex-1 sm:w-40 sm:flex-none">
-              <SelectValue placeholder={t("filter.allStatuses")} />
+              <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="current">{t("filter.currentLicenses")}</SelectItem>
               <SelectItem value="all">{t("filter.allStatuses")}</SelectItem>
+              <SelectSeparator />
               {["active", "trialing", "past_due", "canceled", "expired", "suspended", "revoked"].map((s) => (
                 <SelectItem key={s} value={s}>
                   {t(`status.${s}` as TranslationKeys)}
@@ -259,7 +263,21 @@ export default function LicensesPage() {
                   </DataTableRow>
                 </DataTableHeader>
                 <DataTableBody>
-                  {licenses.length === 0 && <DataTableEmpty colSpan={9} message={t("licenses.empty")} />}
+                  {licenses.length === 0 && (
+                    <DataTableEmpty
+                      colSpan={9}
+                      message={t("licenses.empty")}
+                      action={
+                        // A license that is not in the filtered list may
+                        // still exist: one step to look everywhere.
+                        statusFilter && (
+                          <Button variant="outline" size="sm" onClick={() => setStatusFilter("")}>
+                            {t("filter.showAllStatuses")}
+                          </Button>
+                        )
+                      }
+                    />
+                  )}
                   {licenses.map((lic) => (
                     <DataTableRow key={lic.id}>
                       <DataTableCell className="font-medium">
@@ -677,7 +695,9 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
           // Opened from a link (?id=) to a license that is gone, or the
           // read failed: say so rather than load forever.
           <div role="alert" className="space-y-3 py-4">
-            <p className="text-sm text-destructive">{error.message}</p>
+            <p className="text-sm text-destructive">
+              {errorCode(error) === "NOT_FOUND" ? t("licenses.notFound") : error.message}
+            </p>
             <Button variant="outline" onClick={onClose}>
               {t("common.close")}
             </Button>

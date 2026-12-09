@@ -3205,7 +3205,13 @@ paths:
         - CookieAuth: []
       parameters:
         - { name: product_id, in: query, schema: { type: string, format: uuid } }
-        - { name: status, in: query, schema: { $ref: "#/components/schemas/LicenseStatus" } }
+        - name: status
+          in: query
+          description: A status, or `current` for the licenses that have not ended (every status but `expired`, `canceled` and `revoked`). Without it, every status.
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/LicenseStatus"
+              - { type: string, enum: [current] }
         - name: search
           in: query
           description: |
@@ -3382,7 +3388,13 @@ paths:
           in: query
           schema: { type: string, enum: [csv, json], default: csv }
         - { name: product_id, in: query, schema: { type: string, format: uuid } }
-        - { name: status, in: query, schema: { $ref: "#/components/schemas/LicenseStatus" } }
+        - name: status
+          in: query
+          description: A status, or `current` for the licenses that have not ended (every status but `expired`, `canceled` and `revoked`). Without it, every status.
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/LicenseStatus"
+              - { type: string, enum: [current] }
       responses:
         "200":
           description: The export file

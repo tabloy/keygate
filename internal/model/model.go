@@ -572,6 +572,14 @@ const (
 	StatusRevoked   = "revoked"
 )
 
+// StatusFilterCurrent, as a license list's status filter, keeps the
+// licenses that have not ended: every status but EndedStatuses.
+const StatusFilterCurrent = "current"
+
+// EndedStatuses are the statuses a license ends in; the admin license
+// list leaves them out by default.
+var EndedStatuses = []string{StatusExpired, StatusCanceled, StatusRevoked}
+
 // SignupSourceSelf marks a licence claimed through self sign-up
 // (License.SignupSource).
 const SignupSourceSelf = "self_signup"

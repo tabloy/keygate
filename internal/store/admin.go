@@ -904,9 +904,7 @@ func (s *Store) ExportLicenses(ctx context.Context, productID, status string) ([
 	if productID != "" {
 		q = q.Where("license.product_id = ?", productID)
 	}
-	if status != "" {
-		q = q.Where("license.status = ?", status)
-	}
+	q = whereLicenseStatus(q, status)
 	err := q.Scan(ctx)
 	return out, err
 }
