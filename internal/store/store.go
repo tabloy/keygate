@@ -846,7 +846,7 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 		return err
 	}
 
-	if plan != nil && l.Status != model.StatusTrialPending && (planType == "subscription" || planType == "trial") {
+	if plan != nil && (planType == "subscription" || planType == "trial") {
 		sub := &model.Subscription{
 			ID:        newID(),
 			LicenseID: l.ID,
@@ -858,10 +858,6 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			sub.TrialStart = &now
 			until := now.Add(time.Duration(planTrialDays) * 24 * time.Hour)
 			sub.TrialEnd = &until
-			if afterInsert != nil {
-				sub.TrialStart = &l.ValidFrom
-				sub.TrialEnd = l.ValidUntil
-			}
 		}
 		if _, err := tx.NewInsert().Model(sub).Exec(ctx); err != nil {
 			return err
@@ -1603,14 +1599,10 @@ func FindPlanByIDIn(ctx context.Context, db bun.IDB, id string) (*model.Plan, er
 // ─── Activation ───
 
 func (s *Store) CreateActivation(ctx context.Context, a *model.Activation) error {
-	return createActivationIn(ctx, s.DB, a)
-}
-
-func createActivationIn(ctx context.Context, db bun.IDB, a *model.Activation) error {
 	if a.ID == "" {
 		a.ID = newID()
 	}
-	_, err := db.NewInsert().Model(a).Exec(ctx)
+	_, err := s.DB.NewInsert().Model(a).Exec(ctx)
 	return err
 }
 
@@ -1768,6 +1760,7 @@ func (s *Store) FindLicensesForExpiryReminder(ctx context.Context, from, to time
 		Relation("Product").
 		Relation("Plan").
 		Where("license.status IN ('active', 'trialing')").
+		Where("license.email <> ''"). // a keyless trial has no one to remind
 		Where("(COALESCE(license.stripe_subscription_id, '') = '' OR "+cancelStateSQL+" IS TRUE)").
 		Where("license.valid_until IS NOT NULL").
 		Where("license.valid_until >= ?", from).
@@ -2108,11 +2101,15 @@ var ErrNotificationClaimLost = errors.New("reminder claim taken over")
 // A claim taken over meanwhile rolls the insert back.
 func (s *Store) EnqueueEmailAndCloseNotification(ctx context.Context, to, subject, body, token string) error {
 	return RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
-		if _, err := tx.NewRaw(
-			"INSERT INTO email_queue (id, to_addr, subject, body, max_attempts, notification_id) VALUES (?, ?, ?, ?, 5, ?)",
-			newID(), to, subject, body, token,
-		).Exec(ctx); err != nil {
-			return err
+		// With no one to tell (a keyless trial has no email) the
+		// notification is closed with nothing queued.
+		if to != "" {
+			if _, err := tx.NewRaw(
+				"INSERT INTO email_queue (id, to_addr, subject, body, max_attempts, notification_id) VALUES (?, ?, ?, ?, 5, ?)",
+				newID(), to, subject, body, token,
+			).Exec(ctx); err != nil {
+				return err
+			}
 		}
 		res, err := tx.NewRaw("UPDATE notifications SET sent_at = now() WHERE id = ? AND sent_at IS NULL", token).Exec(ctx)
 		if err != nil {
@@ -2978,6 +2975,12 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 		return fmt.Errorf("activation limit reached")
 	}
 
+	// A trial on a product with one trial per device takes the device's
+	// trial; a device whose trial went to another license is refused.
+	if err := claimTrialDeviceIn(ctx, tx, act.LicenseID, act.Identifier); err != nil {
+		return err
+	}
+
 	_, err = tx.NewInsert().Model(act).Exec(ctx)
 	if err != nil {
 		return err
@@ -3005,6 +3008,9 @@ type QueuedEmail struct {
 }
 
 func (s *Store) EnqueueEmail(ctx context.Context, to, subject, body string) error {
+	if to == "" {
+		return nil // no one to tell (a keyless trial has no email)
+	}
 	_, err := s.DB.NewRaw(
 		"INSERT INTO email_queue (id, to_addr, subject, body, max_attempts) VALUES (?, ?, ?, ?, 5)",
 		newID(), to, subject, body,

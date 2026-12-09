@@ -67,6 +67,9 @@ func (s *EmailService) NotifyEnabled(kind string) bool {
 
 // skipDisabled logs and reports true when kind is switched off.
 func (s *EmailService) skipDisabled(kind, to string) bool {
+	if to == "" {
+		return true // no one to tell (a keyless trial has no email)
+	}
 	if s.NotifyEnabled(kind) {
 		return false
 	}

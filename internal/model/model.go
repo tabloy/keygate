@@ -136,6 +136,10 @@ type Product struct {
 
 	DeviceTrialEnforcement bool `bun:",notnull,default:false" json:"device_trial_enforcement"`
 	KeylessTrials          bool `bun:",notnull,default:false" json:"keyless_trials"`
+	// HasTrialHistory says the product has trial claims (one trial per
+	// device), set on the admin list so the history stays reachable
+	// after the limit is switched off. Not a column.
+	HasTrialHistory bool `bun:"-" json:"has_trial_history,omitempty"`
 
 	// LicensePrefix is the first segment of the keys this product
 	// issues, 2 to 8 uppercase letters or digits. Changing it applies
@@ -526,7 +530,8 @@ func (l *License) GraceDays() int {
 	if l.Plan == nil {
 		return 7
 	}
-	if l.Status == StatusTrialing && l.Plan.TrialFallbackPlanID != "" && l.StripeSubscriptionID == "" {
+	if l.Status == StatusTrialing && l.Plan.TrialFallbackPlanID != "" && l.StripeSubscriptionID == "" &&
+		l.SignupSource != SignupSourceKeyless {
 		return max(l.Plan.GraceDays, 1)
 	}
 	if l.Status == StatusTrialing && l.StripeSubscriptionID == "" {
@@ -567,12 +572,21 @@ const (
 	StatusRevoked   = "revoked"
 )
 
-// StatusTrialPending represents an email-verified trial awaiting device activation.
-const StatusTrialPending = "trial_pending"
-
 // SignupSourceSelf marks a licence claimed through self sign-up
 // (License.SignupSource).
 const SignupSourceSelf = "self_signup"
+
+// SignupSourceKeyless marks a keyless trial (POST /trial/start): no
+// owner and no key in the holder's hands, so it ends when it ends,
+// never moving to a fallback plan.
+const SignupSourceKeyless = "keyless_trial"
+
+// KeylessTrial reports whether l was issued as a keyless trial. Its app
+// holds no key, so it only works as a device activation of a standard
+// plan, and it is never put on a floating one, whatever its status: a
+// suspended or ended one can be reinstated or extended (see
+// store.GuardKeylessTrialsIn).
+func (l *License) KeylessTrial() bool { return l.SignupSource == SignupSourceKeyless }
 
 // Who suspended a licence (License.SuspendedBy).
 const (

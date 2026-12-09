@@ -414,6 +414,11 @@ func (h *AdminHandler) updatePlan(c *gin.Context, p *model.Plan, needsGatedFeed,
 				return problem
 			}
 		}
+		if slices.Contains(cols, "license_model") && p.LicenseModel == "floating" {
+			if err := store.GuardKeylessTrialsIn(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := store.UpdatePlanIn(ctx, tx, p, cols...); err != nil {
 			return err
 		}
@@ -575,6 +580,18 @@ func (h *AdminHandler) ListProducts(c *gin.Context) {
 	if err != nil {
 		response.Internal(c, err)
 		return
+	}
+	ids := make([]string, len(products))
+	for i := range products {
+		ids[i] = products[i].ID
+	}
+	withHistory, err := h.Store.ProductsWithTrialClaims(c, ids)
+	if err != nil {
+		response.Internal(c, err)
+		return
+	}
+	for i := range products {
+		products[i].HasTrialHistory = withHistory[products[i].ID]
 	}
 	listOK(c, "products", products, total, page)
 }
@@ -986,6 +1003,13 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		}
 		if store.IsUniqueViolation(err) {
 			response.Err(c, http.StatusConflict, "DUPLICATE", "product slug already exists")
+			return
+		}
+		// A concurrent edit changed the other half of the trials setting
+		// after this request checked it.
+		if strings.Contains(err.Error(), "products_keyless_trials_need_limit") ||
+			strings.Contains(err.Error(), "products_device_trials_need_activation") {
+			response.Err(c, http.StatusConflict, "CONFLICT", "the product's trial settings changed meanwhile; reload and try again")
 			return
 		}
 		response.Internal(c, err)
@@ -1859,6 +1883,11 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		if errors.Is(err, store.ErrPlanHasLicenses) {
 			response.Err(c, http.StatusConflict, "HAS_LICENSES",
 				"cannot change the license type of a plan that has licenses; move them to another plan first")
+			return
+		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "HAS_KEYLESS_TRIALS",
+				"cannot make a plan with keyless trials floating: their apps have no key to check out with; move them to another plan first")
 			return
 		}
 		if feedGateRefused(c, err) {
@@ -4514,6 +4543,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 		if locked.StripeSubscriptionID != "" && newPlan.ID != locked.PlanID {
 			return errStripeBilledPlanChange
 		}
+		// A keyless trial stays on a standard plan: its app has no key to
+		// check out a floating one with.
+		if locked.KeylessTrial() && newPlan.LicenseModel == "floating" {
+			return store.ErrPlanHasKeylessTrials
+		}
 
 		// Nobody is removed by a change of plan, as in the portal's
 		// downgrade: with more people on or invited to the licence than
@@ -4675,6 +4709,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 			response.Conflict(c, "SEATS_IN_USE",
 				fmt.Sprintf("%d people are on or invited to this license; remove %d before moving it to a plan with %d seats", seats.inUse, seats.inUse-seats.limit, seats.limit),
 				gin.H{"in_use": seats.inUse, "seat_limit": seats.limit})
+			return
+		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "KEYLESS_TRIAL",
+				"a keyless trial cannot move to a floating plan: its app has no key to check out with")
 			return
 		}
 		if errors.Is(err, errStripeBilledPlanChange) {

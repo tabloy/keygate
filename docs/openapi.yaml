@@ -257,11 +257,15 @@ tags:
 paths:
   /trial/start:
     post:
+      tags: [License]
       summary: Start or restore a keyless device trial
       description: |
-        Requires keyless trials to be enabled for the product. Send the same
-        stable identifier on subsequent calls. Restoring the original trial
-        does not extend its expiration or count toward the daily cap.
+        Requires keyless trials to be enabled for the product. Calling it
+        again from the same device returns the same trial and end date.
+        The app never receives a license key, so this is also how it
+        renews its token; the `/license/*` endpoints that take a key are
+        not available to it. Compute the identifier from the machine at
+        every start; see docs/device-trials.md.
       security: []
       requestBody:
         required: true
@@ -273,41 +277,45 @@ paths:
               properties:
                 plan_id:
                   type: string
-                  description: ID of an active, eligible trial plan.
+                  description: ID of an active, free, non-floating trial plan for at least one device, with self sign-up on, no update period and no fallback plan.
                 identifier:
                   type: string
                   maxLength: 256
-                  description: Stable device identifier, also used by the app for email trial activation.
+                  description: Device identifier, the same one the app sends to /license/activate.
       responses:
-        '200':
-          description: Trial access with the original expiration time.
+        "200":
+          description: The same body as `/license/activate`, plus `data.trial_expires_at`.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    required: [status, license_id, token, trial_expires_at]
+                allOf:
+                  - $ref: "#/components/schemas/ActivateResponse"
+                  - type: object
                     properties:
-                      status:
-                        type: string
-                        enum: [activated, already_activated]
-                      license_id:
-                        type: string
-                      token:
-                        type: string
-                      trial_expires_at:
-                        type: string
-                        format: date-time
-        '400':
+                      data:
+                        type: object
+                        required: [trial_expires_at]
+                        properties:
+                          trial_expires_at:
+                            type: string
+                            format: date-time
+        "400":
           description: Invalid request.
-        '403':
-          description: TRIAL_UNAVAILABLE.
-        '409':
-          description: TRIAL_ALREADY_USED.
-        '429':
-          description: Rate limit or TRIAL_CAP_REACHED.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: "`TRIAL_UNAVAILABLE`: the product or plan does not offer keyless trials."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: |
+            - `TRIAL_ALREADY_USED`: the trial ended or was suspended or revoked, or the device's trial went to another license
+            - `ACTIVATION_LIMIT`: the trial's license has no device slot left
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`FEATURE_NOT_AVAILABLE`: the product no longer supports device activation."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: Rate limit per IP address, or `LOCKED_OUT` after repeated failures.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /config:
     get:
       tags: [Site]
@@ -494,6 +502,7 @@ paths:
             - `ACTIVATION_LIMIT`: slots exhausted, `details: {"max": 3, "current": 3}`
             - `FLOATING_LICENSE`: the plan is floating; use floating checkout
             - `DEVICE_HELD`: a member's key on the device of another key on the license; the license owner can remove that device in the portal, after which the member activates it as their own
+            - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device; see docs/device-trials.md)
             - `IDEMPOTENCY_IN_FLIGHT`: concurrent retry, try again (`Retry-After: 1`)
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "413":
@@ -847,6 +856,7 @@ paths:
           description: |
             - `FLOATING_LIMIT`: all sessions in use, `details: {"active": 5, "max": 5}`
             - `SESSION_HELD`: this machine's running session was checked out with another key on the license
+            - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device)
             - `IDEMPOTENCY_IN_FLIGHT` (`Retry-After: 1`)
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "413":
@@ -5580,7 +5590,8 @@ webhooks:
         Sent when an admin or a `licenses:write` key creates a license, a
         Stripe checkout is fulfilled, or a visitor claims a license
         through self sign-up. Self sign-up adds `signup_source` and
-        `marketing_consent`.
+        `marketing_consent`. A keyless trial (`POST /trial/start`) has
+        `signup_source: keyless_trial` and an empty `email`.
       parameters:
         - $ref: "#/components/parameters/WebhookEventHeader"
         - $ref: "#/components/parameters/WebhookSignatureHeader"
@@ -5600,7 +5611,7 @@ webhooks:
                         license_id: { type: string, format: uuid }
                         email: { type: string }
                         plan_id: { type: string, format: uuid }
-                        signup_source: { type: string, enum: [self_signup] }
+                        signup_source: { type: string, enum: [self_signup, keyless_trial] }
                         marketing_consent: { type: boolean }
       responses:
         "200":
@@ -6886,7 +6897,7 @@ components:
           type: string
           format: date-time
           description: A subscription change waits for payment until then; absent when none
-        signup_source: { type: string, enum: [self_signup] }
+        signup_source: { type: string, enum: [self_signup, keyless_trial] }
         signup_plan_id: { type: string, format: uuid }
         marketing_consent: { type: boolean }
         marketing_consent_at: { type: string, format: date-time }

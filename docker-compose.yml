@@ -29,7 +29,6 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       REDIS_URL: ${REDIS_URL:-}
-      TRIAL_DEVICE_SECRET: ${TRIAL_DEVICE_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

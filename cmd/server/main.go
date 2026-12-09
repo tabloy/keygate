@@ -285,7 +285,6 @@ func main() {
 		os.Exit(1)
 	}
 	licenseSvc := service.NewLicenseService(db, licenseSigningPriv, logger, bf, webhookSvc)
-	licenseSvc.SetTrialDeviceSecret(cfg.TrialDeviceSecret)
 	usageSvc := service.NewUsageService(db, webhookSvc, emailSvc, logger, cfg.QuotaWarningThreshold)
 	seatSvc := service.NewSeatService(db, webhookSvc, emailSvc, logger, cfg.BaseURL)
 	entitlementSvc := service.NewEntitlementService(db, logger)
@@ -796,7 +795,9 @@ func main() {
 		lic.POST("/download", releasePublicH.Download)
 	}
 
-	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", 20, time.Minute), licenseH.StartTrial)
+	// A keyless app renews its token here at every start, so it gets the
+	// license endpoints' budget (in its own bucket), not a sign-up's.
+	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute), licenseH.StartTrial)
 
 	// Public invite acceptance — the token is proof of email
 	// ownership (we mailed it to the invitee), so no session auth

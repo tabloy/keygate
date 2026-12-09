@@ -58,15 +58,6 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 		var open bool
 		var price string
 		var dailyCap int
-		if plan.LicenseType == "trial" {
-			var enforce bool
-			if err := tx.NewRaw("SELECT device_trial_enforcement FROM products WHERE id = ? FOR SHARE", l.ProductID).Scan(ctx, &enforce); err != nil {
-				return err
-			}
-			if enforce != (l.Status == model.StatusTrialPending) {
-				return ErrPlanChanged
-			}
-		}
 		if err := tx.NewRaw("SELECT self_signup AND active, coalesce(stripe_price_id, ''), signup_daily_cap FROM plans WHERE id = ? FOR SHARE", l.PlanID).
 			Scan(ctx, &open, &price, &dailyCap); err != nil {
 			return err
@@ -83,7 +74,7 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 		if n > 0 {
 			return ErrSelfSignupExists
 		}
-		if dailyCap > 0 && l.Status != model.StatusTrialPending {
+		if dailyCap > 0 {
 			n, err := countSelfSignupsToday(ctx, tx, l.PlanID)
 			if err != nil {
 				return err

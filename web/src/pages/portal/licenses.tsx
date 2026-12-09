@@ -229,11 +229,11 @@ function LicenseCard({ license: lic, renewalsEnabled }: { license: PortalLicense
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
           <div>
             <p className="text-muted-foreground">{t("portal.validFrom")}</p>
-            <p className="font-medium">{lic.status === "trial_pending" ? t("status.trial_pending") : formatDate(lic.valid_from)}</p>
+            <p className="font-medium">{formatDate(lic.valid_from)}</p>
           </div>
           <div>
             <p className="text-muted-foreground">{t("licenses.validUntil")}</p>
-            <p className="font-medium">{lic.status === "trial_pending" ? t("status.trial_pending") : formatLicenseExpiry(lic.valid_until, t)}</p>
+            <p className="font-medium">{formatLicenseExpiry(lic.valid_until, t)}</p>
           </div>
           {/* The count and cap are the team's: a member is told so, as
               the list below holds only their own devices. */}

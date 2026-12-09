@@ -1,26 +1,18 @@
+-- One trial per device (opt-in per product), and keyless trials that
+-- need no account. trial_claims is the ledger: a device's use of its
+-- trial of a product, kept when the license is deleted, and freed only
+-- by an admin reset.
 ALTER TABLE products
     ADD COLUMN device_trial_enforcement BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN keyless_trials BOOLEAN NOT NULL DEFAULT false,
-    ADD CHECK (NOT keyless_trials OR device_trial_enforcement),
-    ADD CHECK (NOT device_trial_enforcement OR type IN ('desktop', 'hybrid'));
-
-ALTER TABLE licenses DROP CONSTRAINT licenses_status_check;
-ALTER TABLE licenses ADD CONSTRAINT licenses_status_check
-    CHECK (status IN ('active','trialing','past_due','canceled','expired','suspended','revoked','trial_pending'));
-
-CREATE TABLE trial_daily_issuance (
-    plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
-    day DATE NOT NULL,
-    count INTEGER NOT NULL CHECK (count > 0),
-    PRIMARY KEY (plan_id, day)
-);
+    ADD CONSTRAINT products_keyless_trials_need_limit CHECK (NOT keyless_trials OR device_trial_enforcement),
+    ADD CONSTRAINT products_device_trials_need_activation CHECK (NOT device_trial_enforcement OR type IN ('desktop', 'hybrid'));
 
 CREATE TABLE trial_claims (
     id          TEXT PRIMARY KEY,
     product_id  TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
     device_hash TEXT NOT NULL,
     license_id  TEXT REFERENCES licenses(id) ON DELETE SET NULL,
-    expires_at  TIMESTAMPTZ NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     reset_at    TIMESTAMPTZ,
     reset_by    TEXT,

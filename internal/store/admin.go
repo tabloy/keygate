@@ -822,7 +822,7 @@ func (s *Store) MoveEndedTrialToFallback(ctx context.Context, id string, before 
 			}
 			return syncSubscriptionStatus(ctx, tx, lic.ID, model.StatusExpired)
 		}
-		if from.TrialFallbackPlanID == "" || lic.StripeSubscriptionID != "" {
+		if from.TrialFallbackPlanID == "" || lic.StripeSubscriptionID != "" || lic.SignupSource == model.SignupSourceKeyless {
 			return expire("")
 		}
 		// FOR SHARE: blocks an edit of the fallback (a new price, a
