@@ -253,6 +253,7 @@ var emailTemplates = []emailTemplate{
 	customer("trial_expired", "licenses", tmplTrialExpired, "{{.Product}} trial has ended", "Product", "FallbackPlan"),
 	customer("license_suspended", "licenses", tmplLicenseSuspended, "{{.Product}} license suspended", "Product", "Reason"),
 	customer("quota_warning", "licenses", tmplQuotaWarning, "{{.Product}}: {{.Feature}} quota at {{.Pct}}%", "Product", "Feature", "Used", "Limit", "Pct"),
+	customer("activation_limit_reached", "licenses", tmplActivationLimitReached, "{{.Product}}: device limit reached", "Product", "MaxDevices"),
 	customer("seat_invite", "licenses", tmplSeatInvite, "You've been invited to {{.Product}}", "Product", "Inviter", "InviteURL", "DownloadURL"),
 	customer("trial_ending", "billing", tmplTrialEnding, "{{.Product}} trial ending soon", "Product", "TrialEnd"),
 	customer("renewal_reminder", "billing", tmplRenewalReminder, "{{.Product}} renewal coming up", "Product", "RenewalDate"),
@@ -877,6 +878,15 @@ func (s *EmailService) RenderQuotaWarning(productName, feature string, used, lim
 	}))
 }
 
+// RenderActivationLimitReached builds the notice that a device was
+// turned away because the licence is on every device it allows.
+func (s *EmailService) RenderActivationLimitReached(productName string, maxDevices int) (subject, body string) {
+	return s.render("activation_limit_reached", s.templateData(map[string]any{
+		"Product":    productName,
+		"MaxDevices": maxDevices,
+	}))
+}
+
 func (s *EmailService) SendQuotaWarning(to, productName, feature string, used, limit int64, pct int) {
 	if s.skipDisabled("quota_warning", to) {
 		return
@@ -1307,7 +1317,7 @@ func executeTemplate(src string, data any) (string, error) {
 var templateSample = map[string]any{
 	"Product": "Product", "Plan": "Pro", "LicenseKey": "KEY", "ExpiresAt": "2026-01-01",
 	"UpdatesUntil": "2026-01-01", "Feature": "api_calls", "Used": int64(80), "Limit": int64(100),
-	"Pct": 80, "Inviter": "a@example.com", "InviteURL": "https://example.com/i", "Reason": "reason",
+	"Pct": 80, "MaxDevices": 3, "Inviter": "a@example.com", "InviteURL": "https://example.com/i", "Reason": "reason",
 	"DaysLeft": 3, "IsTrial": true, "FallbackPlan": "Free", "DownloadURL": "https://example.com/d", "SiteName": "Site",
 	"PortalURL": "https://example.com/portal", "Role": "admin", "LoginURL": "https://example.com/login",
 	"Name": "Alex", "Code": "482913", "OldPlan": "Basic", "NewPlan": "Pro", "Immediate": true,
@@ -1700,6 +1710,13 @@ const tmplQuotaWarning = `<!DOCTYPE html>
 <p>Your <strong>{{.Product}}</strong> {{.Feature}} usage is at <strong>{{.Pct}}%</strong>.</p>
 <p>Used: {{.Used}} / {{.Limit}}</p>
 <p>Consider upgrading your plan to avoid interruptions.</p>
+</body></html>`
+
+const tmplActivationLimitReached = `<!DOCTYPE html>
+<html><body style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+<h2 style="color: #111;">Device Limit Reached</h2>
+<p>Your <strong>{{.Product}}</strong> license is already active on {{.MaxDevices}} {{if eq .MaxDevices 1}}device{{else}}devices{{end}}, the most it allows, so a new device could not be activated.</p>
+<p>To use it on the new device, deactivate one you no longer use{{if .PortalURL}} in <a href="{{.PortalURL}}">your account</a>{{end}}, then try again.</p>
 </body></html>`
 
 const tmplSeatInvite = `<!DOCTYPE html>

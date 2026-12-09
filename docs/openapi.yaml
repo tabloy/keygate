@@ -6145,6 +6145,147 @@ webhooks:
         "200":
           $ref: "#/components/responses/WebhookAck"
 
+  license.not_activated:
+    post:
+      tags: [Webhooks]
+      summary: A license was never activated
+      description: |
+        Sent 7 days after an active or trialing license was created, when no
+        device has activated it yet. Only for plans with a device allowance
+        (not floating plans, not plans that allow no devices). Keygate sends no email for it; it is there for an install to follow up
+        from its own tools. Sent once, and only while it is fresh: the moment
+        must have passed within the last 48 hours, so adding a webhook (or
+        upgrading) does not send one for every older license.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        created_at: { type: string, format: date-time }
+                        days: { type: integer, description: "Days since the license was created." }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  activation.went_quiet:
+    post:
+      tags: [Webhooks]
+      summary: A license stopped checking in
+      description: |
+        Sent when none of an active or trialing license's devices (not on a
+        floating plan) has checked
+        in for 30 days, or for the plan's `token_ttl_days` plus 7 when that is
+        longer (a client may work offline that long). Sent again if the license
+        comes back and goes quiet again. Keygate sends no email for it; it is there for an install to follow up
+        from its own tools. Sent once, and only while it is fresh: the moment
+        must have passed within the last 48 hours, so adding a webhook (or
+        upgrading) does not send one for every older license.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        last_seen_at: { type: string, format: date-time, description: "The newest check-in of any device." }
+                        days: { type: integer, description: "The quiet period that applied." }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  activation.limit_reached:
+    post:
+      tags: [Webhooks]
+      summary: A device was refused at the device limit
+      description: |
+        Sent when `POST /license/activate` answers `ACTIVATION_LIMIT`, at most
+        once per license a week (not for plans that allow no devices). When
+        a member's key was refused, `seat_id` names the member; `email` and
+        the customer email are the owner's, who manages the devices. The customer email for it
+        (`email_notify_activation_limit_reached`) is off until an admin turns it
+        on.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        email: { type: string }
+                        max: { type: integer }
+                        current: { type: integer }
+                        seat_id: { type: string, format: uuid, description: "Set when a member's key was refused." }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  seat.invite_pending:
+    post:
+      tags: [Webhooks]
+      summary: A team invitation is still unanswered
+      description: |
+        Sent 3 days after a team invitation that is still open (not accepted,
+        removed or expired) on an active, trialing or past-due license, once
+        per invitation; sending it again starts over.
+        The email is the invitee's. Keygate sends no email for it; it is there for an install to follow up
+        from its own tools. Sent once, and only while it is fresh: the moment
+        must have passed within the last 48 hours, so adding a webhook (or
+        upgrading) does not send one for every older license.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      properties:
+                        license_id: { type: string, format: uuid }
+                        seat_id: { type: string, format: uuid }
+                        email: { type: string }
+                        invited_at: { type: string, format: date-time }
+                        invite_expires_at: { type: [string, "null"], format: date-time }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
   plan.changed:
     post:
       tags: [Webhooks]
@@ -7173,6 +7314,10 @@ components:
         - release.published
         - release.yanked
         - release.unyanked
+        - license.not_activated
+        - activation.went_quiet
+        - activation.limit_reached
+        - seat.invite_pending
 
     WebhookPayload:
       type: object

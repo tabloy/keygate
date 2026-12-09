@@ -1159,6 +1159,12 @@ const (
 	EventReleasePublished        = "release.published"
 	EventReleaseYanked           = "release.yanked"
 	EventReleaseUnyanked         = "release.unyanked"
+	// Lifecycle signals: what a customer has not done yet, for an
+	// install to follow up on from its own tools.
+	EventLicenseNotActivated    = "license.not_activated"
+	EventActivationWentQuiet    = "activation.went_quiet"
+	EventActivationLimitReached = "activation.limit_reached"
+	EventSeatInvitePending      = "seat.invite_pending"
 )
 
 // WebhookEvents is every event a webhook can subscribe to. Delivery
@@ -1172,6 +1178,7 @@ var WebhookEvents = []string{
 	EventLicenseRevoked, EventLicensePaymentFailed, EventLicensePaymentRecovered,
 	EventLicenseQuantityChanged, EventQuotaWarning, EventQuotaExceeded,
 	EventSeatAdded, EventSeatRemoved, EventPlanChanged, EventReleasePublished, EventReleaseYanked, EventReleaseUnyanked,
+	EventLicenseNotActivated, EventActivationWentQuiet, EventActivationLimitReached, EventSeatInvitePending,
 }
 
 // IsValidWebhookEvent reports whether e is in WebhookEvents.
