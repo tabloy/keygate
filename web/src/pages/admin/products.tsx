@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Cloud, Laptop, Layers, Pencil, Plus, Search, Settings2, Trash2 } from "lucide-react"
+import { Cloud, History, Laptop, Layers, Pencil, Plus, Search, Settings2, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { CopyableId } from "@/components/copyable-id"
 import { showToast } from "@/components/toast"
+import { TrialHistoryDialog } from "@/components/trial-history-dialog"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RELEASE_PRODUCT_TYPES, UpdateSettingsDialog } from "@/components/update-settings"
 import { useI18n } from "@/i18n"
 import { admin, type Product } from "@/lib/api"
@@ -55,6 +57,7 @@ export default function ProductsPage() {
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<Product | null>(null)
   const [updateSettingsFor, setUpdateSettingsFor] = useState<Product | null>(null)
+  const [trialHistoryFor, setTrialHistoryFor] = useState<Product | null>(null)
 
   const createMut = useMutation({
     mutationFn: admin.createProduct,
@@ -159,6 +162,19 @@ export default function ProductsPage() {
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
+                          {/* A product limiting trials to one per device, or one that did:
+                              its history stays reachable after the limit is switched off. */}
+                          {(p.device_trial_enforcement || p.has_trial_history) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title={t("products.trialHistory")}
+                              aria-label={t("products.trialHistory")}
+                              onClick={() => setTrialHistoryFor(p)}
+                            >
+                              <History className="h-4 w-4" />
+                            </Button>
+                          )}
                           {/* Only products that ship releases have updates to set up. */}
                           {RELEASE_PRODUCT_TYPES.includes(p.type) && (
                             <Button
@@ -200,6 +216,8 @@ export default function ProductsPage() {
           )}
         </CardContent>
       </Card>
+
+      {trialHistoryFor && <TrialHistoryDialog product={trialHistoryFor} onClose={() => setTrialHistoryFor(null)} />}
 
       {updateSettingsFor && (
         <UpdateSettingsDialog
@@ -259,6 +277,8 @@ export default function ProductsPage() {
   )
 }
 
+type TrialMode = "open" | "device" | "keyless"
+
 function ProductDialog({
   open,
   onClose,
@@ -277,6 +297,8 @@ function ProductDialog({
     type: string
     feed_license_required?: boolean
     download_url?: string
+    device_trial_enforcement?: boolean
+    keyless_trials?: boolean
   }) => void
   loading: boolean
   title: string
@@ -287,6 +309,11 @@ function ProductDialog({
   const [licensePrefix, setLicensePrefix] = useState(product?.license_prefix || "KG")
   const [type, setType] = useState(product?.type || "desktop")
   const [downloadURL, setDownloadURL] = useState(product?.download_url ?? "")
+  // Trials: one choice of three, so keyless without the device limit
+  // (which the server refuses) cannot be picked.
+  const [trialMode, setTrialMode] = useState<TrialMode>(
+    product?.keyless_trials ? "keyless" : product?.device_trial_enforcement ? "device" : "open",
+  )
 
   // Update settings live in Releases. The one exception is a saas
   // product becoming one that ships releases while a plan of it sells
@@ -303,6 +330,8 @@ function ProductDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    const deviceLimit = type !== "saas" && trialMode !== "open"
+    const keyless = type !== "saas" && trialMode === "keyless"
     onSubmit({
       name,
       slug,
@@ -310,6 +339,8 @@ function ProductDialog({
       type,
       download_url: downloadURL.trim(),
       ...(needsGate && { feed_license_required: true }),
+      ...(product && deviceLimit !== !!product.device_trial_enforcement && { device_trial_enforcement: deviceLimit }),
+      ...(product && keyless !== !!product.keyless_trials && { keyless_trials: keyless }),
     })
   }
 
@@ -393,6 +424,21 @@ function ProductDialog({
                 />
               </div>
             </div>
+            {product && type !== "saas" && (
+              <div className="space-y-2">
+                <Label>{t("products.trials")}</Label>
+                <Select value={trialMode} onValueChange={(v) => setTrialMode(v as TrialMode)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="open">{t("products.trialsOpen")}</SelectItem>
+                    <SelectItem value="device">{t("products.trialsDevice")}</SelectItem>
+                    <SelectItem value="keyless">{t("products.trialsKeyless")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {needsGate && <p className="text-xs text-muted-foreground">{t("products.feedGateOnTypeChange")}</p>}
             <div className="space-y-2">
               <Label htmlFor="product-download-url">{t("products.downloadURL")}</Label>

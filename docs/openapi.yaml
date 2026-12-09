@@ -255,6 +255,67 @@ tags:
     description: Events Keygate posts to your webhook endpoints
 
 paths:
+  /trial/start:
+    post:
+      tags: [License]
+      summary: Start or restore a keyless device trial
+      description: |
+        Requires keyless trials to be enabled for the product. Calling it
+        again from the same device returns the same trial and end date.
+        The app never receives a license key, so this is also how it
+        renews its token; the `/license/*` endpoints that take a key are
+        not available to it. Compute the identifier from the machine at
+        every start; see docs/device-trials.md.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, identifier]
+              properties:
+                plan_id:
+                  type: string
+                  description: ID of an active, free, non-floating trial plan for at least one device, with self sign-up on, no update period and no fallback plan.
+                identifier:
+                  type: string
+                  maxLength: 256
+                  description: Device identifier, the same one the app sends to /license/activate.
+      responses:
+        "200":
+          description: The same body as `/license/activate`, plus `data.trial_expires_at`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ActivateResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [trial_expires_at]
+                        properties:
+                          trial_expires_at:
+                            type: string
+                            format: date-time
+        "400":
+          description: Invalid request.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: "`TRIAL_UNAVAILABLE`: the product or plan does not offer keyless trials."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: |
+            - `TRIAL_ALREADY_USED`: the trial ended or was suspended or revoked, or the device's trial went to another license
+            - `ACTIVATION_LIMIT`: the trial's license has no device slot left
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`FEATURE_NOT_AVAILABLE`: the product no longer supports device activation."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: Rate limit per IP address, or `LOCKED_OUT` after repeated failures.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /config:
     get:
       tags: [Site]
@@ -441,6 +502,7 @@ paths:
             - `ACTIVATION_LIMIT`: slots exhausted, `details: {"max": 3, "current": 3}`
             - `FLOATING_LICENSE`: the plan is floating; use floating checkout
             - `DEVICE_HELD`: a member's key on the device of another key on the license; the license owner can remove that device in the portal, after which the member activates it as their own
+            - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device; see docs/device-trials.md)
             - `IDEMPOTENCY_IN_FLIGHT`: concurrent retry, try again (`Retry-After: 1`)
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "413":
@@ -616,6 +678,12 @@ paths:
         Returns the updated counter with remaining balance. A quota with
         `limit: 0` is unlimited and reports `remaining: -1`.
 
+        A quota whose stored value is not a whole number of 0 or more
+        (saved before values were checked, or written to the database
+        directly) is never read as unlimited: usage against it is refused
+        with `500` and nothing is counted, `/entitlements` reports the
+        feature off, and verify answers and offline tokens leave it out.
+
         A refused increment sends the `quota.exceeded` webhook, on every
         refused call. Crossing the warning threshold
         (`QUOTA_WARNING_THRESHOLD`) sends `quota.warning` once.
@@ -685,7 +753,9 @@ paths:
       description: |
         Returns current usage and remaining quota for a feature. A quota
         with `limit: 0` is unlimited and reports `remaining: -1`. Usage past a
-        limit that was lowered afterwards reports `remaining: 0`.
+        limit that was lowered afterwards reports `remaining: 0`. A quota
+        whose stored value cannot be read answers `500`, as
+        `/license/usage` does.
 
         Note that a feature without a quota entitlement answers `404
         QUOTA_NOT_FOUND` here, while `/license/usage` answers `400
@@ -786,6 +856,7 @@ paths:
           description: |
             - `FLOATING_LIMIT`: all sessions in use, `details: {"active": 5, "max": 5}`
             - `SESSION_HELD`: this machine's running session was checked out with another key on the license
+            - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device)
             - `IDEMPOTENCY_IN_FLIGHT` (`Retry-After: 1`)
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "413":
@@ -5553,7 +5624,8 @@ webhooks:
         Sent when an admin or a `licenses:write` key creates a license, a
         Stripe checkout is fulfilled, or a visitor claims a license
         through self sign-up. Self sign-up adds `signup_source` and
-        `marketing_consent`.
+        `marketing_consent`. A keyless trial (`POST /trial/start`) has
+        `signup_source: keyless_trial` and an empty `email`.
       parameters:
         - $ref: "#/components/parameters/WebhookEventHeader"
         - $ref: "#/components/parameters/WebhookSignatureHeader"
@@ -5573,7 +5645,7 @@ webhooks:
                         license_id: { type: string, format: uuid }
                         email: { type: string }
                         plan_id: { type: string, format: uuid }
-                        signup_source: { type: string, enum: [self_signup] }
+                        signup_source: { type: string, enum: [self_signup, keyless_trial] }
                         marketing_consent: { type: boolean }
       responses:
         "200":
@@ -6435,7 +6507,10 @@ components:
       in: header
       name: X-Keygate-Delivery
       required: true
-      description: The delivery id. Retries of a delivery keep it; a manual resend gets a new one.
+      description: |
+        The delivery id. Retries of a delivery keep it; a manual resend
+        gets a new one. To deduplicate, use the body's `id`, which a
+        resend keeps; a delivery made by an older version has no `id`.
       schema: { type: string, format: uuid }
 
   responses:
@@ -6893,7 +6968,7 @@ components:
           type: string
           format: date-time
           description: A subscription change waits for payment until then; absent when none
-        signup_source: { type: string, enum: [self_signup] }
+        signup_source: { type: string, enum: [self_signup, keyless_trial] }
         signup_plan_id: { type: string, format: uuid }
         marketing_consent: { type: boolean }
         marketing_consent_at: { type: string, format: date-time }
@@ -7180,10 +7255,28 @@ components:
         `WEBHOOK_MAX_ATTEMPTS` attempts (default 5) have been made; then
         it is marked `failed`. Redirects are followed up to 10 hops,
         each checked against the private address rules. Deliveries are
-        sent concurrently, so their order is not guaranteed. Retries keep
-        the `X-Keygate-Delivery` id; use it to deduplicate.
+        sent concurrently, so their order is not guaranteed.
+
+        Deduplicate on `id`, within each consumer: an event sent to
+        several endpoints carries the same `id` to each, so a store of
+        seen ids shared by separate consumers would have the first to
+        get it skip it for the rest. Retries and a manual resend both
+        carry the same body, `id` included, while a resend gets a new
+        `X-Keygate-Delivery`. A delivery made by an older version has no
+        `id`, in its retries and its resends alike: for one of those,
+        `X-Keygate-Delivery` still matches its own retries, but not a
+        resend.
       required: [event, timestamp, data]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: |
+            The event's id, the same in every delivery of the event: to
+            each endpoint, in retries and in a manual resend. Absent
+            from a delivery made by a version before it was added,
+            including when that delivery is retried or resent after an
+            upgrade.
         event: { type: string, example: license.created }
         timestamp:
           type: string
@@ -7193,6 +7286,7 @@ components:
           type: object
           description: Event-specific fields; see each event
       example:
+        id: 7b3b5e0a-1c2d-4e6f-8a9b-0c1d2e3f4a5b
         event: license.created
         timestamp: "2026-10-23T08:15:00Z"
         data:

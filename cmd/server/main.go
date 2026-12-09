@@ -648,33 +648,7 @@ func main() {
 		c.Next()
 	})
 
-	r.Use(func(c *gin.Context) {
-		if origin := c.GetHeader("Origin"); origin != "" {
-			if cfg.IsProduction() && origin != cfg.BaseURL {
-				if c.Request.Method == "OPTIONS" {
-					// Envelope, not an empty 403. A browser never
-					// reads a preflight body, but anything else that
-					// gets here does, and every other refusal in the
-					// API is shaped this way.
-					response.Err(c, http.StatusForbidden, "FORBIDDEN",
-						"origin not allowed")
-					c.Abort()
-					return
-				}
-				c.Next()
-				return
-			}
-			c.Header("Access-Control-Allow-Origin", origin)
-			c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type")
-			c.Header("Access-Control-Allow-Credentials", "true")
-			if c.Request.Method == "OPTIONS" {
-				c.AbortWithStatus(http.StatusNoContent)
-				return
-			}
-		}
-		c.Next()
-	})
+	r.Use(corsMiddleware(cfg))
 
 	// After the attribution, security and CORS headers, so a body refused
 	// as too large is answered with them like any other response (AGPL v3
@@ -820,6 +794,10 @@ func main() {
 		lic.POST("/floating/heartbeat", floatingH.Heartbeat)
 		lic.POST("/download", releasePublicH.Download)
 	}
+
+	// A keyless app renews its token here at every start, so it gets the
+	// license endpoints' budget (in its own bucket), not a sign-up's.
+	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute), licenseH.StartTrial)
 
 	// Public invite acceptance — the token is proof of email
 	// ownership (we mailed it to the invitee), so no session auth
@@ -1150,6 +1128,8 @@ func main() {
 		admin.GET("/products/:id", adminH.GetProduct)
 		admin.POST("/products", adminH.CreateProduct)
 		admin.PUT("/products/:id", adminH.UpdateProduct)
+		admin.GET("/products/:id/trial-claims", adminH.ListTrialClaims)
+		admin.POST("/products/:id/trial-claims/:claim_id/reset", adminH.ResetTrialClaim)
 		admin.DELETE("/products/:id", adminH.DeleteProduct)
 		admin.DELETE("/licenses/:id", adminH.DeleteLicense)
 

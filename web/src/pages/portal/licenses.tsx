@@ -572,11 +572,25 @@ function ActivationsSection({ license }: { license: PortalLicense }) {
 // "true", a flag is off only at "false".
 const isSwitch = (ent: Entitlement) => ent.value_type === "bool" || ent.value_type === "flag"
 const switchedOn = (ent: Entitlement) => (ent.value_type === "flag" ? ent.value !== "false" : ent.value === "true")
+// A quota whose value is not a whole number from 0 up that the server
+// can hold (a 64-bit integer; saved before values were checked, or
+// written to the database directly) cannot be used: the server refuses
+// usage against it and reports it off. It is shown as unavailable, never
+// as unlimited.
+const INT64_MAX = 2n ** 63n - 1n
+const quotaReadable = (ent: Entitlement) => {
+  if (!/^[+-]?\d+$/.test(ent.value)) return false
+  const n = BigInt(ent.value)
+  return n >= 0n && n <= INT64_MAX
+}
 
 function EntitlementsSection({ entitlements }: { entitlements: Entitlement[] }) {
   const { t } = useI18n()
-  // A feature that is switched off is not one the license includes.
-  const included = entitlements.filter((ent) => !isSwitch(ent) || switchedOn(ent))
+  // A feature that is switched off is not one the license includes, nor
+  // a quota that cannot be used.
+  const included = entitlements.filter(
+    (ent) => (!isSwitch(ent) || switchedOn(ent)) && (ent.value_type !== "quota" || quotaReadable(ent)),
+  )
   if (included.length === 0) {
     return <p className="text-sm text-muted-foreground py-4 text-center">{t("portal.noEntitlements")}</p>
   }
@@ -1078,10 +1092,21 @@ function QuotaUsageSection({ license }: { license: PortalLicense }) {
 
 function QuotaBar({ entitlement, licenseKey }: { entitlement: Entitlement; licenseKey: string }) {
   const { t } = useI18n()
+  const readable = quotaReadable(entitlement)
   const { data, isLoading } = useQuery({
     queryKey: ["portal", "quota", licenseKey, entitlement.feature],
     queryFn: () => portal.quotaStatus({ license_key: licenseKey, feature: entitlement.feature }),
+    enabled: readable,
   })
+
+  if (!readable) {
+    return (
+      <div className="flex items-center justify-between text-sm">
+        <span className="font-medium">{entitlement.feature}</span>
+        <span className="text-xs text-muted-foreground">{t("portal.quotaUnavailable")}</span>
+      </div>
+    )
+  }
 
   // The limit the server enforces; 0 means no limit, as it does there.
   const limit = data?.limit ?? (Number(entitlement.value) || 0)

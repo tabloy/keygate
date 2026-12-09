@@ -3,8 +3,11 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io"
 	"strings"
@@ -208,4 +211,48 @@ func pemHeader() string {
 	// Synthesise the same header ExportPublicKeyPEM produces, without
 	// needing a full keypair + storage round-trip.
 	return "-----BEGIN ED25519 PUBLIC KEY-----"
+}
+
+func TestEncodePublicKeyPEMFormats(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default and "raw": the historical custom block, raw 32 bytes.
+	for _, f := range []PublicKeyFormat{"", PublicKeyFormatRaw} {
+		out, err := encodePublicKeyPEM(pub, f)
+		if err != nil {
+			t.Fatalf("format %q: %v", f, err)
+		}
+		blk, _ := pem.Decode(out)
+		if blk == nil || blk.Type != "ED25519 PUBLIC KEY" || !bytes.Equal(blk.Bytes, pub) {
+			t.Fatalf("format %q: unexpected block %+v", f, blk)
+		}
+	}
+
+	// "spki": a standard PUBLIC KEY block that a stock parser accepts.
+	out, err := encodePublicKeyPEM(pub, PublicKeyFormatSPKI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, _ := pem.Decode(out)
+	if blk == nil || blk.Type != "PUBLIC KEY" {
+		t.Fatalf("unexpected block %+v", blk)
+	}
+	parsed, err := x509.ParsePKIXPublicKey(blk.Bytes)
+	if err != nil {
+		t.Fatalf("not valid SPKI: %v", err)
+	}
+	got, ok := parsed.(ed25519.PublicKey)
+	if !ok || !bytes.Equal(got, pub) {
+		t.Fatalf("round trip mismatch: %T", parsed)
+	}
+
+	if _, err := encodePublicKeyPEM(pub, "der"); err == nil {
+		t.Error("unknown format should fail")
+	}
+	if _, err := encodePublicKeyPEM(pub[:16], PublicKeyFormatSPKI); err == nil {
+		t.Error("wrong key length should fail")
+	}
 }

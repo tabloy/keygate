@@ -263,7 +263,9 @@ export default function LicensesPage() {
                   {licenses.length === 0 && <DataTableEmpty colSpan={9} message={t("licenses.empty")} />}
                   {licenses.map((lic) => (
                     <DataTableRow key={lic.id}>
-                      <DataTableCell className="font-medium">{lic.email}</DataTableCell>
+                      <DataTableCell className="font-medium">
+                        {lic.email || <span className="text-muted-foreground">{t("licenses.noEmail")}</span>}
+                      </DataTableCell>
                       <DataTableCell>
                         <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">
                           {maskKey(data?.license_key_hints?.[lic.id], data?.license_key_prefixes?.[lic.id])}
@@ -1032,6 +1034,12 @@ export function LicenseDetail({ id, onClose }: { id: string; onClose: () => void
                     <p className="mt-1">{lic.notes}</p>
                   </div>
                 )}
+                {lic.signup_source === "keyless_trial" && (
+                  <div className="text-sm">
+                    <p className="text-muted-foreground">{t("licenses.source")}</p>
+                    <p className="mt-1">{t("licenses.sourceKeylessTrial")}</p>
+                  </div>
+                )}
                 {lic.signup_source === "self_signup" && (
                   <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                     <div>
@@ -1209,9 +1217,15 @@ export function LicenseDetail({ id, onClose }: { id: string; onClose: () => void
                   <>
                     <Separator />
                     <div>
+                      {/* What "in use" counts depends on the plan, as in
+                        the list row. A floating plan holds its seats in
+                        its own table and never writes activations. */}
                       <h3 className="font-semibold mb-3">
-                        {t("licenses.activations")} ({lic.activations?.length || 0} /{" "}
-                        {(lic.activation_limit ?? lic.plan?.max_activations) || "-"})
+                        {t("licenses.activations")} (
+                        {lic.plan?.license_model === "floating"
+                          ? (lic.active_session_count ?? 0)
+                          : lic.activations?.length || 0}{" "}
+                        / {(lic.activation_limit ?? lic.plan?.max_activations) || "-"})
                       </h3>
                       {lic.activations && lic.activations.length > 0 ? (
                         <DataTable>
@@ -1261,7 +1275,13 @@ export function LicenseDetail({ id, onClose }: { id: string; onClose: () => void
                           </DataTableBody>
                         </DataTable>
                       ) : (
-                        <p className="text-sm text-muted-foreground">{t("licenses.noActivations")}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {t(
+                            lic.plan?.license_model === "floating"
+                              ? "licenses.floatingNotListed"
+                              : "licenses.noActivations",
+                          )}
+                        </p>
                       )}
                     </div>
                   </>

@@ -22,7 +22,9 @@ const (
 // returning false when it is unusable. One made only of spaces passed
 // the required check and then took an activation slot as "".
 func cleanIdentifier(c *gin.Context, raw string) (string, bool) {
-	id := strings.TrimSpace(raw)
+	// NUL bytes are dropped when an activation is stored; drop them first
+	// so what is checked is what is stored.
+	id := strings.TrimSpace(strings.ReplaceAll(raw, "\x00", ""))
 	if id == "" {
 		response.BadRequest(c, "identifier is required")
 		return "", false

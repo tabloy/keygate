@@ -84,7 +84,7 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 			}
 		}
 		return nil
-	})
+	}, nil)
 }
 
 // CountSelfSignupsToday returns how many self sign-up licences were

@@ -414,6 +414,11 @@ func (h *AdminHandler) updatePlan(c *gin.Context, p *model.Plan, needsGatedFeed,
 				return problem
 			}
 		}
+		if slices.Contains(cols, "license_model") && p.LicenseModel == "floating" {
+			if err := store.GuardKeylessTrialsIn(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := store.UpdatePlanIn(ctx, tx, p, cols...); err != nil {
 			return err
 		}
@@ -576,6 +581,18 @@ func (h *AdminHandler) ListProducts(c *gin.Context) {
 		response.Internal(c, err)
 		return
 	}
+	ids := make([]string, len(products))
+	for i := range products {
+		ids[i] = products[i].ID
+	}
+	withHistory, err := h.Store.ProductsWithTrialClaims(c, ids)
+	if err != nil {
+		response.Internal(c, err)
+		return
+	}
+	for i := range products {
+		products[i].HasTrialHistory = withHistory[products[i].ID]
+	}
 	listOK(c, "products", products, total, page)
 }
 
@@ -680,6 +697,8 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		FeedLicenseRequired     *bool   `json:"feed_license_required"`
 		DownloadURL             *string `json:"download_url"`
 		LicensePrefix           *string `json:"license_prefix"`
+		DeviceTrialEnforcement  *bool   `json:"device_trial_enforcement"`
+		KeylessTrials           *bool   `json:"keyless_trials"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request body")
@@ -762,6 +781,22 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		}
 		p.Type = req.Type
 		cols = append(cols, "type")
+	}
+	if req.DeviceTrialEnforcement != nil {
+		p.DeviceTrialEnforcement = *req.DeviceTrialEnforcement
+		cols = append(cols, "device_trial_enforcement")
+	}
+	if req.KeylessTrials != nil {
+		p.KeylessTrials = *req.KeylessTrials
+		cols = append(cols, "keyless_trials")
+	}
+	if p.KeylessTrials && !p.DeviceTrialEnforcement {
+		response.BadRequest(c, "keyless trials require device trial enforcement")
+		return
+	}
+	if p.DeviceTrialEnforcement && !model.ProductSupports(p.Type, model.CapActivations) {
+		response.BadRequest(c, "device trials require a product that supports activation")
+		return
 	}
 	if req.MinimumSupportedVersion != nil {
 		v := strings.TrimSpace(*req.MinimumSupportedVersion)
@@ -970,6 +1005,13 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 			response.Err(c, http.StatusConflict, "DUPLICATE", "product slug already exists")
 			return
 		}
+		// A concurrent edit changed the other half of the trials setting
+		// after this request checked it.
+		if strings.Contains(err.Error(), "products_keyless_trials_need_limit") ||
+			strings.Contains(err.Error(), "products_device_trials_need_activation") {
+			response.Err(c, http.StatusConflict, "CONFLICT", "the product's trial settings changed meanwhile; reload and try again")
+			return
+		}
 		response.Internal(c, err)
 		return
 	}
@@ -1175,9 +1217,12 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		Slug            string `json:"slug" binding:"required"`
 		LicenseType     string `json:"license_type" binding:"required"`
 		BillingInterval string `json:"billing_interval"`
-		MaxActivations  int    `json:"max_activations"`
-		MaxSeats        int    `json:"max_seats"`
-		TrialDays       int    `json:"trial_days"`
+		// Pointer so "omitted" (default to 3 where the product
+		// supports activations) and an explicit 0 (no devices, as
+		// UpdatePlan already accepts) stay distinguishable.
+		MaxActivations *int `json:"max_activations"`
+		MaxSeats       int  `json:"max_seats"`
+		TrialDays      int  `json:"trial_days"`
 		// Pointers so "omitted" (use the default) and an explicit 0
 		// ("no grace", "no timeout") stay distinguishable. Before, a
 		// zero-grace plan could only be made with a second PUT.
@@ -1251,8 +1296,12 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 			floatingTimeout = *req.FloatingTimeout
 		}
 	}
+	maxActivations := 0
+	if req.MaxActivations != nil {
+		maxActivations = *req.MaxActivations
+	}
 	if err := validatePlanNumericBounds(planBounds{
-		MaxActivations:  req.MaxActivations,
+		MaxActivations:  maxActivations,
 		MaxSeats:        req.MaxSeats,
 		TrialDays:       req.TrialDays,
 		GraceDays:       graceDays,
@@ -1281,7 +1330,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		response.NotFound(c, "product not found")
 		return
 	}
-	if req.MaxActivations > 0 && !model.ProductSupports(prod.Type, model.CapActivations) {
+	if maxActivations > 0 && !model.ProductSupports(prod.Type, model.CapActivations) {
 		response.Err(c, http.StatusBadRequest, "INCOMPATIBLE_PRODUCT_TYPE",
 			"max_activations is not supported for "+prod.Type+" products (use a hybrid or desktop product)")
 		return
@@ -1291,11 +1340,13 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 			"max_seats is not supported for "+prod.Type+" products (use a hybrid or saas product)")
 		return
 	}
-	// Default MaxActivations only when the product supports activations.
-	// Otherwise leave it 0 (the column accepts zero and the runtime
-	// guards prevent activation-family endpoints from being called).
-	if req.MaxActivations <= 0 && model.ProductSupports(prod.Type, model.CapActivations) {
-		req.MaxActivations = 3
+	// Default MaxActivations only when the field was omitted and the
+	// product supports activations. An explicit 0 is kept (no devices),
+	// matching UpdatePlan; products without activations stay at 0 (the
+	// runtime guards prevent activation-family endpoints from being
+	// called).
+	if req.MaxActivations == nil && model.ProductSupports(prod.Type, model.CapActivations) {
+		maxActivations = 3
 	}
 	if licenseModel == "floating" && !model.ProductSupports(prod.Type, model.CapActivations) {
 		response.Err(c, http.StatusBadRequest, "INCOMPATIBLE_PRODUCT_TYPE",
@@ -1354,7 +1405,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		Slug:                 req.Slug,
 		LicenseType:          req.LicenseType,
 		BillingInterval:      billingInterval,
-		MaxActivations:       req.MaxActivations,
+		MaxActivations:       maxActivations,
 		MaxSeats:             req.MaxSeats,
 		TrialDays:            req.TrialDays,
 		GraceDays:            graceDays,
@@ -1842,6 +1893,11 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		if errors.Is(err, store.ErrPlanHasLicenses) {
 			response.Err(c, http.StatusConflict, "HAS_LICENSES",
 				"cannot change the license type of a plan that has licenses; move them to another plan first")
+			return
+		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "HAS_KEYLESS_TRIALS",
+				"cannot make a plan with keyless trials floating: their apps have no key to check out with; move them to another plan first")
 			return
 		}
 		if feedGateRefused(c, err) {
@@ -4547,6 +4603,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 		if locked.StripeSubscriptionID != "" && newPlan.ID != locked.PlanID {
 			return errStripeBilledPlanChange
 		}
+		// A keyless trial stays on a standard plan: its app has no key to
+		// check out a floating one with.
+		if locked.KeylessTrial() && newPlan.LicenseModel == "floating" {
+			return store.ErrPlanHasKeylessTrials
+		}
 
 		// Nobody is removed by a change of plan, as in the portal's
 		// downgrade: with more people on or invited to the licence than
@@ -4710,6 +4771,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 				gin.H{"in_use": seats.inUse, "seat_limit": seats.limit})
 			return
 		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "KEYLESS_TRIAL",
+				"a keyless trial cannot move to a floating plan: its app has no key to check out with")
+			return
+		}
 		if errors.Is(err, errStripeBilledPlanChange) {
 			// Says what to do next, in order: the portal moves the
 			// subscription in Stripe as well, and cancelling alone is
@@ -4783,19 +4849,10 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 // else is rejected so a typo can't quietly create a dead row.
 var settingsWritable = map[string]bool{
 	"site_name": true, "timezone": true, "language": true, "brand_color": true, "logo_url": true,
-	"signup_mode":                      true,
-	service.ReminderDaysSetting:        true,
-	"maintenance_features_enabled":     true,
-	"feed_url_ttl_bound":               true,
-	"email_template_license_created":   true,
-	"email_template_license_expiring":  true,
-	"email_template_updates_ending":    true,
-	"email_template_license_expired":   true,
-	"email_template_trial_expired":     true,
-	"email_template_license_suspended": true,
-	"email_template_quota_warning":     true,
-	"email_template_seat_invite":       true,
-	"email_template_payment_failed":    true,
+	"signup_mode":                  true,
+	service.ReminderDaysSetting:    true,
+	"maintenance_features_enabled": true,
+	"feed_url_ttl_bound":           true,
 	// Email. Each provider owns an independent, namespaced config; the
 	// env vars are the fallback when nothing is set here (see
 	// EmailService.resolve). email_provider only selects which one is
@@ -4819,6 +4876,13 @@ func init() {
 		key := service.NotifySettingKey(kind)
 		settingsWritable[key] = true
 		settingsEnum[key] = []string{"true", "false"}
+	}
+	// Every email Keygate sends has an editable body and subject. The
+	// keys come from the service's list, so an email added there is
+	// editable here without a second list to keep in step.
+	for _, key := range service.TemplateKeys() {
+		settingsWritable["email_template_"+key] = true
+		settingsWritable["email_subject_"+key] = true
 	}
 }
 
@@ -5080,14 +5144,33 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 	// template source, so the customer receives "{{.LicenseKey}}"
 	// where their key should be. Empty means "back to the default".
 	for key, value := range writes {
-		if !strings.HasPrefix(key, "email_template_") || value == "" {
+		if value == "" {
 			continue
 		}
-		// Rendered once with sample values, not only parsed: html/template
+		isTemplate, isSubject := strings.HasPrefix(key, "email_template_"), strings.HasPrefix(key, "email_subject_")
+		if !isTemplate && !isSubject {
+			continue
+		}
+		// A value saved before (under older, looser rules) and sent back
+		// unchanged is not re-judged: a client that reads the settings
+		// and writes them all back must not be refused for it.
+		if stored, err := h.Store.GetSetting(c, key); err == nil && stored == value {
+			continue
+		}
+		// Rendered with sample values, not only parsed: html/template
 		// rejects some templates only when executed.
-		if err := service.ValidateTemplate(value); err != nil {
-			response.BadRequest(c, key+" is not a valid template: "+err.Error())
-			return
+		if name, ok := strings.CutPrefix(key, "email_template_"); ok {
+			if err := service.ValidateTemplate(name, value); err != nil {
+				response.BadRequest(c, key+" is not a valid template: "+err.Error())
+				return
+			}
+		}
+		// A subject is a header: one line, and the same variable check.
+		if name, ok := strings.CutPrefix(key, "email_subject_"); ok {
+			if err := service.ValidateSubject(name, value); err != nil {
+				response.BadRequest(c, key+" is not a valid subject: "+err.Error())
+				return
+			}
 		}
 	}
 
@@ -5145,9 +5228,9 @@ func (h *AdminHandler) ClearSecretSetting(c *gin.Context) {
 
 // RunMeteredSync triggers one drain pass of the Stripe meter-event
 // queue on demand. Useful for operators who just attached an
-// entitlement to a Stripe meter and want to ship the backlog
-// immediately, and for end-to-end tests that don't want to wait
-// for the 5-minute loop.
+// entitlement to a Stripe meter, or fixed it, and want to ship the
+// backlog immediately, rows waiting out earlier failures included, and
+// for end-to-end tests that don't want to wait for the 5-minute loop.
 func (h *AdminHandler) RunMeteredSync(c *gin.Context) {
 	if h.Metered == nil {
 		response.Err(c, http.StatusServiceUnavailable, "METERED_SYNC_NOT_AVAILABLE",
@@ -5156,7 +5239,7 @@ func (h *AdminHandler) RunMeteredSync(c *gin.Context) {
 	}
 	// skipped: another pass, on this replica or another, is draining the
 	// queue now; it pushes what this one would have.
-	pushed, ran, err := h.Metered.TryRunOnce(c.Request.Context(), 200)
+	pushed, ran, err := h.Metered.TryRunNow(c.Request.Context(), 200)
 	if err != nil {
 		response.Internal(c, err)
 		return
@@ -5213,22 +5296,44 @@ func (h *AdminHandler) SendTestEmail(c *gin.Context) {
 	response.OK(c, gin.H{"status": "sent", "to": to})
 }
 
-// GetEmailTemplates returns all email templates (custom from DB + hardcoded defaults).
+// GetEmailTemplates returns every email's body and subject (custom from
+// DB + the defaults), its group and the variables it may use. order
+// lists the keys in the order the dashboard shows them. A failed read is
+// an error, not "not customised": the editor would offer the default and
+// a save would overwrite the real custom template.
 func (h *AdminHandler) GetEmailTemplates(c *gin.Context) {
-	defaults := service.DefaultTemplates()
-
 	type templateInfo struct {
-		Custom  string `json:"custom"`
-		Default string `json:"default"`
+		Custom         string   `json:"custom"`
+		Default        string   `json:"default"`
+		SubjectCustom  string   `json:"subject_custom"`
+		SubjectDefault string   `json:"subject_default"`
+		Group          string   `json:"group"`
+		Variables      []string `json:"variables"`
 	}
 
-	result := make(map[string]templateInfo, len(defaults))
-	for key, def := range defaults {
-		custom, _ := h.Store.GetSetting(c, "email_template_"+key)
-		result[key] = templateInfo{Custom: custom, Default: def}
+	all := service.Templates()
+	result := make(map[string]templateInfo, len(all))
+	order := make([]string, len(all))
+	for i, t := range all {
+		custom, err := h.Store.GetSetting(c, "email_template_"+t.Key)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			response.Internal(c, err)
+			return
+		}
+		subject, err := h.Store.GetSetting(c, "email_subject_"+t.Key)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			response.Internal(c, err)
+			return
+		}
+		result[t.Key] = templateInfo{
+			Custom: custom, Default: t.Body,
+			SubjectCustom: subject, SubjectDefault: t.Subject,
+			Group: t.Group, Variables: t.Variables,
+		}
+		order[i] = t.Key
 	}
 
-	response.OK(c, gin.H{"templates": result})
+	response.OK(c, gin.H{"templates": result, "order": order})
 }
 
 // ─── Team (Admin Management) ───
