@@ -71,6 +71,8 @@ type ActivateResult struct {
 	LicenseID string         `json:"license_id"`
 	Token     string         `json:"token"`
 	Meta      map[string]any `json:"meta"`
+	// TrialExpiresAt is set by StartTrial (keyless trials).
+	TrialExpiresAt *time.Time `json:"trial_expires_at,omitempty"`
 }
 
 func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*ActivateResult, error) {
@@ -152,6 +154,10 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		// that does not exist, which it now is.
 		if errors.Is(err, store.ErrKeyRevoked) {
 			return nil, licenseNotFound()
+		}
+		if errors.Is(err, store.ErrTrialClaimExists) {
+			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
+			return nil, trialAlreadyUsed()
 		}
 		if errors.Is(err, store.ErrDeviceHeld) {
 			return nil, apperr.Conflict("DEVICE_HELD",

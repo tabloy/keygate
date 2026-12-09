@@ -163,6 +163,12 @@ func (s *Store) checkOutFloating(ctx context.Context, sess *model.FloatingSessio
 		return false, ErrFloatingLimitReached
 	}
 
+	// A floating trial uses up the device's trial too (see
+	// claimTrialDeviceIn).
+	if err := claimTrialDeviceIn(ctx, tx, sess.LicenseID, sess.Identifier); err != nil {
+		return false, err
+	}
+
 	// Take the slot.
 	//
 	// An upsert rather than a plain insert, because this machine may

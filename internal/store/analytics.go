@@ -724,6 +724,7 @@ func (s *Store) GetTopUsers(ctx context.Context, productID string, limit int) ([
 		// case is the same person); NOT EXISTS, as NOT IN over a set
 		// holding a NULL excludes every row.
 		Where("NOT EXISTS (SELECT 1 FROM users u WHERE u.role IN ('owner', 'admin') AND lower(u.email) = lower(l.email))").
+		Where("l.email <> ''"). // keyless trials have no customer
 		GroupExpr("lower(l.email)").
 		OrderExpr("license_count DESC, total_usage DESC, lower(l.email) ASC").
 		Limit(limit)

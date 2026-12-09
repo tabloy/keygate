@@ -262,7 +262,9 @@ export default function LicensesPage() {
                   {licenses.length === 0 && <DataTableEmpty colSpan={9} message={t("licenses.empty")} />}
                   {licenses.map((lic) => (
                     <DataTableRow key={lic.id}>
-                      <DataTableCell className="font-medium">{lic.email}</DataTableCell>
+                      <DataTableCell className="font-medium">
+                        {lic.email || <span className="text-muted-foreground">{t("licenses.noEmail")}</span>}
+                      </DataTableCell>
                       <DataTableCell>
                         <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">
                           {maskKey(data?.license_key_hints?.[lic.id], data?.license_key_prefixes?.[lic.id])}
@@ -895,6 +897,12 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                   <div className="text-sm">
                     <p className="text-muted-foreground">{t("licenses.notes")}</p>
                     <p className="mt-1">{lic.notes}</p>
+                  </div>
+                )}
+                {lic.signup_source === "keyless_trial" && (
+                  <div className="text-sm">
+                    <p className="text-muted-foreground">{t("licenses.source")}</p>
+                    <p className="mt-1">{t("licenses.sourceKeylessTrial")}</p>
                   </div>
                 )}
                 {lic.signup_source === "self_signup" && (

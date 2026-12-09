@@ -226,7 +226,9 @@ func (c *ExpiryChecker) endTrial(ctx context.Context, lic *model.License) {
 		c.webhook.Dispatch(ctx, lic.ProductID, "license.expired", map[string]any{
 			"license_id": lic.ID, "email": lic.Email, "reason": "trial_ended",
 		})
-		c.email.SendTrialExpired(lic.Email, productName, "")
+		if lic.Email != "" { // a keyless trial has no one to tell
+			c.email.SendTrialExpired(lic.Email, productName, "")
+		}
 		c.logger.Info("trial expired", "id", lic.ID)
 	}
 	// Otherwise extended, moved or reinstated since it was read.

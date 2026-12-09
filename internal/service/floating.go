@@ -84,6 +84,9 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (*Chec
 		if errors.Is(err, store.ErrKeyRevoked) {
 			return nil, licenseNotFound()
 		}
+		if errors.Is(err, store.ErrTrialClaimExists) {
+			return nil, trialAlreadyUsed()
+		}
 		if errors.Is(err, store.ErrSessionHeld) {
 			return nil, apperr.Conflict("SESSION_HELD", "this machine's session was checked out with another key on this license")
 		}
