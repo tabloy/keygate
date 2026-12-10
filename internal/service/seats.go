@@ -213,6 +213,41 @@ type AcceptSeatInviteResult struct {
 	Role        string `json:"role"`
 }
 
+// SeatInvitePreview is what the invite page shows before the invitee
+// accepts: the product, and the address the invitation is for (the
+// one they will sign in with).
+type SeatInvitePreview struct {
+	Email       string `json:"email"`
+	ProductName string `json:"product_name,omitempty"`
+}
+
+// PreviewSeatInvite looks an invitation up without accepting it, with
+// the same opaque SEAT_INVITE_INVALID for a bad, used or expired token,
+// or a licence no longer in good standing. Unlike accepting it does not
+// check for a free seat, and it spends nothing.
+func (s *SeatService) PreviewSeatInvite(ctx context.Context, plainToken string) (*SeatInvitePreview, error) {
+	invalid := apperr.New(404, "SEAT_INVITE_INVALID", "this invitation is invalid or has expired")
+	seat, err := s.store.FindOpenSeatInvite(ctx, plainToken)
+	if errors.Is(err, store.ErrSeatInviteInvalid) {
+		return nil, invalid
+	}
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	lic, err := s.store.FindLicenseByID(ctx, seat.LicenseID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if LicenseUsable(lic) != nil {
+		return nil, invalid
+	}
+	out := &SeatInvitePreview{Email: seat.Email}
+	if lic.Product != nil {
+		out.ProductName = lic.Product.Name
+	}
+	return out, nil
+}
+
 // AcceptSeatInvite is the portal-facing entry point for claiming a
 // seat invitation. The plain token IS the email-ownership proof, so
 // we don't require a prior session. We auto-create a user record

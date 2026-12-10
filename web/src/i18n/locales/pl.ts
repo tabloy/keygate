@@ -25,7 +25,19 @@ const pl = {
   "common.optional": "opcjonalnie",
 
   // Accept-invite landing page
-  "acceptInvite.processing": "Przyjmowanie zaproszenia…",
+  "acceptInvite.loading": "Wczytywanie zaproszenia…",
+  "acceptInvite.loadFailed": "Nie udało się wczytać zaproszenia",
+  "acceptInvite.acceptFailed": "Nie udało się przyjąć zaproszenia",
+  "acceptInvite.tryAgainDesc": "Coś poszło nie tak. Spróbuj ponownie za chwilę.",
+  "acceptInvite.inviteTitle": "Dołącz do {product}",
+  "acceptInvite.inviteTitleNoProduct": "Dołącz do zespołu",
+  "acceptInvite.inviteFor": "Zaproszenie dla {email}",
+  "acceptInvite.accept": "Przyjmij zaproszenie",
+  "acceptInvite.signInDesc": "Zaloguj się jako {email}, aby otrzymać własny klucz licencyjny.",
+  "acceptInvite.signIn": "Zaloguj się",
+  "acceptInvite.switchDesc":
+    "Jesteś zalogowany jako {current}. Zaloguj się jako {email}, aby korzystać z tej licencji.",
+  "acceptInvite.switchAccount": "Zmień konto",
   "acceptInvite.missingToken": "Brak tokenu zaproszenia",
   "acceptInvite.missingTokenDesc":
     "Ten adres URL nie zawiera prawidłowego tokenu zaproszenia. Otwórz link z wiadomości e-mail jeszcze raz.",

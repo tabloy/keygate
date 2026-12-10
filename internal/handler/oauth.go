@@ -342,13 +342,33 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// AcceptInvite consumes a seat-invite token and, on success, ALSO
-// issues a session for the invitee. Reasoning: the plain token in
-// the email is proof of email ownership (we mailed it there), so
-// requiring the invitee to *separately* OTP themselves in after
-// clicking the link is theater — and bad UX. They'd hit /login and
-// have to round-trip through the same mailbox. By issuing a session
-// here, "click link → land in portal" is one step.
+// PreviewInvite shows what an invitation is for without accepting it,
+// so the invite page can ask the invitee to confirm. Mail scanners and
+// link previews open the page; only a person clicks Accept.
+func (h *AuthHandler) PreviewInvite(svc *service.SeatService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Token string `json:"token" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.BadRequest(c, "token is required")
+			return
+		}
+		res, err := svc.PreviewSeatInvite(c.Request.Context(), req.Token)
+		if err != nil {
+			writeAppErr(c, err)
+			return
+		}
+		response.OK(c, res)
+	}
+}
+
+// AcceptInvite consumes a seat-invite token: the invitee joins the
+// licence. It does not sign anyone in (issue #234). The link lives for
+// days in a mailbox that may be shared or forwarded, so whoever opens it
+// would otherwise get the whole account behind the address, other
+// licences and the admin panel included, on far weaker proof than a
+// sign-in code. The invitee signs in as usual, with a code.
 //
 // Service is provided as a parameter rather than as a field so we
 // don't have to widen AuthHandler's surface; main.go closes over it.
@@ -365,21 +385,6 @@ func (h *AuthHandler) AcceptInvite(svc *service.SeatService) gin.HandlerFunc {
 		if err != nil {
 			writeAppErr(c, err)
 			return
-		}
-		// Re-load the user so issueSession sees the canonical row
-		// (id + role + name). AcceptSeatInvite returned the user
-		// model but it was constructed inside the tx and may lack
-		// fields populated by triggers.
-		//
-		// The invitation is accepted either way: if the session cannot
-		// be started, the answer is still the acceptance and the
-		// invitee signs in as usual.
-		user, lerr := h.Store.FindUserByID(c, res.UserID)
-		if lerr == nil {
-			lerr = h.issueSession(c, user)
-		}
-		if lerr != nil {
-			slog.Error("invite accepted but sign-in failed", "user_id", res.UserID, "error", lerr)
 		}
 		response.OK(c, res)
 	}

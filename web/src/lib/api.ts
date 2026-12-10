@@ -233,6 +233,8 @@ export const checkout = {
 // generic error so an attacker can't probe token validity; only a valid
 // invitation with no seat free says so (SEAT_LIMIT).
 export const invites = {
+  // Looks the invitation up without accepting it.
+  preview: (token: string) => post<{ email: string; product_name?: string }>("/invites/preview", { token }),
   accept: (token: string) =>
     post<{ user_id: string; email: string; license_id: string; product_name?: string; role: string }>(
       "/invites/accept",
