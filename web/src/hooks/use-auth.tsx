@@ -19,7 +19,7 @@ interface AuthContextType {
   // The server could not be reached to confirm the session. Not a
   // sign-out: show a retry screen, never the login redirect.
   unavailable: boolean
-  logout: () => Promise<void>
+  logout: () => Promise<boolean> // false: still signed in
   refetch: () => Promise<void>
 }
 
@@ -27,7 +27,7 @@ const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
   unavailable: false,
-  logout: async () => {},
+  logout: async () => false,
   refetch: async () => {},
 })
 
@@ -97,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // The server refuses a logout it could not carry out (the refresh
   // token still stands), and the user stays signed in: tell them, or the
   // menu item looks broken.
-  const logout = async () => {
+  const logout = async (): Promise<boolean> => {
     try {
       await auth.logout()
     } catch (e) {
@@ -107,11 +107,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // is already on its way to /login).
       if (e instanceof ServiceUnavailableError) {
         showToast(t("nav.logoutFailed"), "error")
-        return
+        return false
       }
     }
     settleIdentity(null)
     setUser(null)
+    return true
   }
 
   return (

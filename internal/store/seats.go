@@ -315,6 +315,29 @@ func (s *Store) AddSeatWithinLimit(ctx context.Context, seat *model.Seat, maxSea
 	return SeatCreated, nil, tx.Commit()
 }
 
+// FindOpenSeatInvite returns the invitation a token names while it can
+// still be accepted (not accepted, removed or expired). It changes
+// nothing: the invite page shows what is being accepted before the
+// invitee confirms. ErrSeatInviteInvalid otherwise.
+func (s *Store) FindOpenSeatInvite(ctx context.Context, plainToken string) (*model.Seat, error) {
+	if plainToken == "" {
+		return nil, ErrSeatInviteInvalid
+	}
+	seat := new(model.Seat)
+	err := s.DB.NewSelect().Model(seat).
+		Where("invite_token_hash = ?", HashSeatInviteToken(plainToken)).
+		Where("removed_at IS NULL AND accepted_at IS NULL").
+		Where("invite_expires_at > now()").
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrSeatInviteInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return seat, nil
+}
+
 // AcceptSeatInvite consumes a plain invite token. Atomically:
 //
 //   - looks up the seat by SHA256(plain)

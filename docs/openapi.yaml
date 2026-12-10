@@ -48,8 +48,8 @@ info:
 
     **Customers (portal session).** `/portal/*` and `POST
     /auth/logout` need a signed-in customer. A sign-in (`POST
-    /auth/otp/verify`, `POST /signup/{checkout_id}/verify`, `POST
-    /invites/accept`) sets two HttpOnly, SameSite=Lax cookies: `session`,
+    /auth/otp/verify`, `POST /signup/{checkout_id}/verify`) sets two
+    HttpOnly, SameSite=Lax cookies: `session`,
     a JWT valid for 24 hours, and `refresh_token`, valid for 30 days and
     sent only to `POST /auth/refresh`, which issues a new pair. The
     session JWT is also accepted as `Authorization: Bearer <jwt>`.
@@ -1077,6 +1077,55 @@ paths:
           description: "`STORAGE_DISABLED`: storage not configured on this server"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /invites/preview:
+    post:
+      tags: [Seats]
+      summary: Look up a seat invite without accepting it (public, token-only)
+      description: |
+        Answers what an invite token is for, so the invite page can ask
+        the invitee to confirm before `POST /invites/accept`. Changes
+        nothing: mail scanners and link previews that open the invite
+        page do not use the invitation up.
+
+        A bad, used, expired or removed token, or a license not usable
+        now, answers the one opaque `404 SEAT_INVITE_INVALID`, as
+        accepting does. It does not check for a free seat; accepting
+        does. Shares the 60 requests/minute IP limit of
+        `POST /invites/accept`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: 64-char hex token from the invite email
+      responses:
+        "200":
+          description: The invitation, still open
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      email: { type: string, format: email, description: The invitee's address, to sign in with }
+                      product_name: { type: string }
+        "400":
+          description: No token in the body
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Invalid, expired, already-used, or removed token, or a license not usable now (`SEAT_INVITE_INVALID`)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /invites/accept:
     post:
       tags: [Seats]
@@ -1091,8 +1140,11 @@ paths:
         - Binds `seats.user_id` and stamps `accepted_at`
         - Clears `invite_token_hash` so the same token can't be
           replayed
-        - Issues a portal session cookie so the invitee lands in
-          the portal in one click
+
+        It does not sign anyone in: the link may have been forwarded or
+        opened from a shared mailbox, and a session would hand over the
+        whole account behind the address. The invitee then signs in with
+        a login code (`POST /auth/otp/send`).
 
         All failure modes (unknown / expired / removed / already
         accepted token, or a license not usable now: suspended, revoked
@@ -1124,7 +1176,7 @@ paths:
                   description: 64-char hex token from the invite email
       responses:
         "200":
-          description: "Invite accepted; `Set-Cookie: session=…` issued"
+          description: Invite accepted
           content:
             application/json:
               schema:
