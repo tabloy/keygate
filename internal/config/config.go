@@ -20,6 +20,10 @@ type Config struct {
 
 	DatabaseURL string
 
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+
 	JWTSecret         string
 	LicenseSigningKey string
 
@@ -126,6 +130,10 @@ func Load() (*Config, error) {
 		BaseURL:     envOr("BASE_URL", "http://localhost:9000"),
 
 		DatabaseURL: os.Getenv("DATABASE_URL"),
+
+		OIDCIssuer:       os.Getenv("OIDC_ISSUER"),
+		OIDCClientID:     os.Getenv("OIDC_CLIENT_ID"),
+		OIDCClientSecret: os.Getenv("OIDC_CLIENT_SECRET"),
 
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		LicenseSigningKey: os.Getenv("LICENSE_SIGNING_KEY"),
