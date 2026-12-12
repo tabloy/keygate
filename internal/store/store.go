@@ -2370,16 +2370,26 @@ func (s *Store) CountRecentOTPCodes(ctx context.Context, email string) (int, err
 }
 
 func (s *Store) FindLatestValidOTPCode(ctx context.Context, email string) (*model.OTPCode, error) {
+	return s.FindLatestValidScopedOTPCode(ctx, email, "")
+}
+
+// OIDC linking codes use a prefix in the existing hash column so an
+// ordinary login code and a code for a different browser cannot link it.
+func (s *Store) FindLatestValidScopedOTPCode(ctx context.Context, email, prefix string) (*model.OTPCode, error) {
 	otp := new(model.OTPCode)
-	err := s.DB.NewSelect().Model(otp).
+	query := s.DB.NewSelect().Model(otp).
 		Where("email = ?", email).
 		Where("used = false").
 		Where("expires_at > now()").
 		Where("attempts < ?", MaxOTPAttempts).
 		OrderExpr("created_at DESC").
-		Limit(1).
-		Scan(ctx)
-	return otp, err
+		Limit(1)
+	if prefix == "" {
+		query.Where("code_hash NOT LIKE ?", "oidc:%")
+	} else {
+		query.Where("code_hash LIKE ?", prefix+"%")
+	}
+	return otp, query.Scan(ctx)
 }
 
 // MaxOTPAttempts is how many guesses one login code allows.

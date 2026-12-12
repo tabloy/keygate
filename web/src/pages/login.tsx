@@ -18,6 +18,8 @@ export default function LoginPage() {
   const { user, loading, unavailable, refetch } = useAuth()
   const [params] = useSearchParams()
   const justSetUp = params.get("setup") === "done"
+  const oidcLink = params.get("oidc") === "link"
+  const [oidcEnabled, setOIDCEnabled] = useState(false)
   const [needsSetup, setNeedsSetup] = useState(false)
   const [devLogin, setDevLogin] = useState(false)
   const [devEmail, setDevEmail] = useState("admin@keygate.dev")
@@ -46,6 +48,7 @@ export default function LoginPage() {
       .providers()
       .then((r) => {
         setDevLogin(r.dev_login)
+        setOIDCEnabled(r.oidc === true)
       })
       .catch(() => {})
   }, [])
@@ -62,7 +65,7 @@ export default function LoginPage() {
     setOtpLoading(true)
     setOtpError("")
     try {
-      await auth.otpSend(otpEmail)
+      await auth.otpSend(otpEmail, oidcLink)
       setOtpStep("code")
       setOtpCooldown(60)
     } catch (err) {
@@ -77,7 +80,7 @@ export default function LoginPage() {
     setOtpLoading(true)
     setOtpError("")
     try {
-      await auth.otpSend(otpEmail)
+      await auth.otpSend(otpEmail, oidcLink)
       setOtpCooldown(60)
     } catch (err) {
       setOtpError(err instanceof Error ? err.message : t("login.failed"))
@@ -91,7 +94,7 @@ export default function LoginPage() {
     setOtpLoading(true)
     setOtpError("")
     try {
-      await auth.otpVerify(otpEmail, otpCode)
+      await auth.otpVerify(otpEmail, otpCode, oidcLink)
       await refetch()
     } catch (err) {
       setOtpError(err instanceof Error ? err.message : t("login.failed"))
@@ -132,6 +135,22 @@ export default function LoginPage() {
           <CardDescription>{t("login.subtitle")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {params.get("oidc") === "failed" && (
+            <p role="alert" className="text-sm text-destructive">
+              {t("login.oidcFailed")}
+            </p>
+          )}
+          {oidcLink && <p className="text-sm text-muted-foreground">{t("login.oidcLink")}</p>}
+          {oidcEnabled && !oidcLink && otpStep === "email" && (
+            <Button asChild variant="outline" className="w-full">
+              <a href="/api/v1/auth/oidc/start">{t("login.oidcSignIn")}</a>
+            </Button>
+          )}
+          {oidcLink && (
+            <a className="text-sm underline" href="/login">
+              {t("login.oidcCancel")}
+            </a>
+          )}
           {justSetUp && otpStep === "email" && (
             <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{t("login.setupDone")}</p>
           )}
@@ -204,7 +223,7 @@ export default function LoginPage() {
           )}
 
           {/* Dev Login (development only) */}
-          {devLogin && otpStep === "email" && (
+          {devLogin && !oidcLink && otpStep === "email" && (
             <>
               <div className="relative my-4">
                 <Separator />

@@ -146,6 +146,9 @@ func redactPath(path string) string {
 	if i < 0 {
 		return redactCredentialSegments(path)
 	}
+	if strings.EqualFold(strings.TrimRight(path[:i], "/"), "/api/v1/auth/oidc/callback") {
+		return path[:i]
+	}
 	path = redactCredentialSegments(path[:i]) + path[i:]
 	i = strings.IndexByte(path, '?')
 	query, err := url.ParseQuery(path[i+1:])
@@ -416,7 +419,12 @@ func main() {
 	})
 
 	licenseH := handler.NewLicenseHandler(licenseSvc)
-	authH := &handler.AuthHandler{Store: db, Config: cfg, Email: emailSvc, Webhook: webhookSvc}
+	portalOIDC, err := handler.NewPortalOIDC(cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCClientSecret, cfg.BaseURL)
+	if err != nil {
+		logger.Error("invalid portal OIDC configuration", "error", err)
+		os.Exit(1)
+	}
+	authH := &handler.AuthHandler{Store: db, Config: cfg, Email: emailSvc, Webhook: webhookSvc, OIDC: portalOIDC}
 	stripeH := &payment.StripeHandler{
 		Store:         db,
 		WebhookSecret: cfg.StripeWebhookSecret,
@@ -849,6 +857,8 @@ func main() {
 	auth := v1.Group("/auth", middleware.RateLimitByIPScoped("auth", cfg.RateLimitAuth, time.Minute))
 	{
 		auth.GET("/providers", authH.Providers)
+		auth.GET("/oidc/start", authH.OIDCStart)
+		auth.GET("/oidc/callback", authH.OIDCCallback)
 		// Its own bucket, an order of magnitude tighter than the group:
 		// this is the one endpoint that mails a caller-chosen address.
 		auth.POST("/otp/send",
