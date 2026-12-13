@@ -169,7 +169,11 @@ func (s *Store) ClaimTrial(ctx context.Context, deviceHash string, l *model.Lice
 
 // ensureKeylessTrialIn checks, under share locks, that the product still
 // offers keyless trials and the plan is still a free trial plan, so a
-// settings change racing a request is honoured.
+// settings change racing a request is honoured. A keyless trial plan is
+// also a self sign-up plan (KeylessTrialPlan requires SelfSignup), so it
+// also enforces the plan's signup_daily_cap: without this, a keyless
+// trial would be unlimited and would skip the cap a self sign-up on the
+// same plan is held to.
 func ensureKeylessTrialIn(ctx context.Context, tx bun.Tx, plan *model.Plan) error {
 	var enforced, keyless bool
 	var productType string
@@ -181,12 +185,28 @@ func ensureKeylessTrialIn(ctx context.Context, tx bun.Tx, plan *model.Plan) erro
 	if !enforced || !keyless || !model.ProductSupports(productType, model.CapActivations) {
 		return ErrTrialUnavailable
 	}
+	// Claims on the product's self sign-up plans queue here too, so the
+	// count below sees every self sign-up and keyless trial claim that
+	// committed before this one, and this one spends the same budget
+	// they do.
+	if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(hashtext(?))", "self_signup:"+plan.ProductID).Exec(ctx); err != nil {
+		return err
+	}
 	var current model.Plan
 	if err := tx.NewSelect().Model(&current).Where("id = ?", plan.ID).For("SHARE").Scan(ctx); err != nil {
 		return err
 	}
 	if !KeylessTrialPlan(&current) || current.ProductID != plan.ProductID {
 		return ErrTrialUnavailable
+	}
+	if current.SignupDailyCap > 0 {
+		n, err := countPlanSignupsToday(ctx, tx, current.ID)
+		if err != nil {
+			return err
+		}
+		if n >= current.SignupDailyCap {
+			return ErrSignupCapReached
+		}
 	}
 	return nil
 }

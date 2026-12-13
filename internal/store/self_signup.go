@@ -75,7 +75,7 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 			return ErrSelfSignupExists
 		}
 		if dailyCap > 0 {
-			n, err := countSelfSignupsToday(ctx, tx, l.PlanID)
+			n, err := countPlanSignupsToday(ctx, tx, l.PlanID)
 			if err != nil {
 				return err
 			}
@@ -87,19 +87,23 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 	}, nil)
 }
 
-// CountSelfSignupsToday returns how many self sign-up licences were
-// claimed on the plan today (UTC), wherever they have moved since. Read
-// outside the claim lock it is only a hint: CreateSelfSignupLicense
-// counts again under the lock.
+// CountSelfSignupsToday returns how many licences the plan's cap already
+// counted today (UTC): both self sign-ups and, for a plan that is also a
+// keyless trial plan, keyless trials, since both spend the same
+// signup_daily_cap. Wherever they have moved since, they still count.
+// Read outside the claim lock it is only a hint: CreateSelfSignupLicense
+// and ensureKeylessTrialIn count again under the lock.
 func (s *Store) CountSelfSignupsToday(ctx context.Context, planID string) (int, error) {
-	return countSelfSignupsToday(ctx, s.DB, planID)
+	return countPlanSignupsToday(ctx, s.DB, planID)
 }
 
-func countSelfSignupsToday(ctx context.Context, db bun.IDB, planID string) (int, error) {
+func countPlanSignupsToday(ctx context.Context, db bun.IDB, planID string) (int, error) {
 	var n int
 	err := db.NewRaw(
-		"SELECT count(*) FROM licenses WHERE signup_plan_id = ? AND signup_source = ? AND created_at >= date_trunc('day', now(), 'UTC')",
-		planID, model.SignupSourceSelf).Scan(ctx, &n)
+		`SELECT count(*) FROM licenses
+		WHERE created_at >= date_trunc('day', now(), 'UTC')
+		AND ((signup_plan_id = ? AND signup_source = ?) OR (plan_id = ? AND signup_source = ?))`,
+		planID, model.SignupSourceSelf, planID, model.SignupSourceKeyless).Scan(ctx, &n)
 	return n, err
 }
 

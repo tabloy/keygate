@@ -166,6 +166,59 @@ func TestTrialsWithoutDeviceEnforcementAreUnchanged(t *testing.T) {
 	wantCode(t, err, "TRIAL_UNAVAILABLE", "keyless trial on a product without it")
 }
 
+// A keyless trial plan is also a self sign-up plan, and the two share
+// one signup_daily_cap: a keyless trial spends the same budget as a
+// self sign-up, and a self sign-up sees a keyless trial's spend.
+func TestKeylessTrialsShareTheSelfSignupCap(t *testing.T) {
+	f := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f.plan.ProductID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc := trialService(t, f)
+
+	// A keyless trial takes the plan's one sign-up for today...
+	if _, err := svc.StartTrial(f.ctx, f.plan.ID, "device-a", ""); err != nil {
+		t.Fatalf("first keyless trial should be let through: %v", err)
+	}
+	// ...so a self sign-up on the same plan is refused, not given a
+	// second, unlimited budget.
+	email := "capped-" + f.plan.CheckoutID + "@example.com"
+	w, _ := f.verify(email, f.code(email), false)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("self sign-up after a keyless trial filled the cap: %d %s", w.Code, w.Body)
+	}
+
+	// The same device's repeat request still returns its own trial: the
+	// cap gates new sign-ups, not a device going on with the one it has.
+	if again, err := svc.StartTrial(f.ctx, f.plan.ID, "device-a", ""); err != nil || again.Status != "already_activated" {
+		t.Fatalf("a device's own trial should go on past the cap: %+v %v", again, err)
+	}
+
+	// With the cap reached by a self sign-up instead, a fresh device's
+	// keyless trial is refused the same way.
+	f2 := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f2.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f2.plan.ProductID).Exec(f2.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc2 := trialService(t, f2)
+	email2 := "first-" + f2.plan.CheckoutID + "@example.com"
+	if w, _ := f2.verify(email2, f2.code(email2), false); w.Code != http.StatusCreated {
+		t.Fatalf("self sign-up: %d %s", w.Code, w.Body)
+	}
+	_, err := svc2.StartTrial(f2.ctx, f2.plan.ID, "device-z", "")
+	wantCode(t, err, "SIGNUP_LIMIT_REACHED", "keyless trial after a self sign-up filled the cap")
+}
+
 // Edges: a limit switched on later, floating trials, keyless trials on a
 // plan with a fallback, and the first keyless activation's events.
 func TestDeviceTrialEdges(t *testing.T) {
