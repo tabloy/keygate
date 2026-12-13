@@ -104,6 +104,56 @@ func TestBaseURLIsTrustedAsTheBrowserWritesIt(t *testing.T) {
 	}
 }
 
+// Staging, and an unset ENVIRONMENT (which defaults to "development"),
+// are both publicly reachable in practice, not the trusted loopback dev
+// case IsDevLoginAllowed carves out: they must guard the session the
+// same way production does, not fall through to the permissive,
+// credentialed CORS answer and skip the CSRF check entirely. Only a
+// genuine loopback BASE_URL gets that relaxation.
+func TestNonLoopbackEnvironmentsAreGuardedLikeProduction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, env := range []string{"staging", "development", ""} {
+		cfg := &config.Config{Environment: env, BaseURL: "https://keygate.example.com"}
+		r := gin.New()
+		r.Use(corsMiddleware(cfg))
+		ran := false
+		r.POST("/api/v1/admin/team", func(c *gin.Context) { ran = true; c.Status(http.StatusOK) })
+
+		req := httptest.NewRequest("POST", "/api/v1/admin/team", strings.NewReader(`{}`))
+		req.Host = "keygate.example.com"
+		req.Header.Set("Origin", "https://evil.example.com")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.AddCookie(&http.Cookie{Name: "session", Value: "s"})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if ran || w.Code != http.StatusForbidden {
+			t.Errorf("ENVIRONMENT=%q: status %d, handler ran %v; want refused", env, w.Code, ran)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Errorf("ENVIRONMENT=%q: Access-Control-Allow-Credentials=%q on a cross-site request, want none", env, got)
+		}
+	}
+
+	// A genuinely local, loopback BASE_URL in development still gets the
+	// relaxed answer, for a Vite dev server on a different port.
+	cfg := &config.Config{Environment: "development", BaseURL: "http://localhost:9000"}
+	r := gin.New()
+	r.Use(corsMiddleware(cfg))
+	ran := false
+	r.POST("/api/v1/admin/team", func(c *gin.Context) { ran = true; c.Status(http.StatusOK) })
+	req := httptest.NewRequest("POST", "/api/v1/admin/team", strings.NewReader(`{}`))
+	req.Host = "localhost:9000"
+	req.Header.Set("Origin", "http://localhost:5173")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.AddCookie(&http.Cookie{Name: "session", Value: "s"})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if !ran || w.Code != http.StatusOK {
+		t.Errorf("loopback dev: status %d, handler ran %v; want the local dev server let through", w.Code, ran)
+	}
+}
+
 // A dashboard opened at an address that is not BASE_URL, behind a proxy
 // that rewrites Host, from a page with no Sec-Fetch-Site (plain HTTP on
 // a LAN address) cannot be told from a forgery and is refused; the
