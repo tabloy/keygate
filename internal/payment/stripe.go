@@ -896,45 +896,35 @@ func (h *StripeHandler) fulfillCheckout(ctx context.Context, email, customerID, 
 	lic.StripePaymentIntentID = paymentIntentID
 	lic.StripeCheckoutSessionID = sessionID
 
-	// A full refund for this payment intent arrived before any license
-	// existed for it (the sale was left pending for an unrelated
-	// reason — the plan retyped, maintenance switched off, a product's
-	// feeds regated — and got refunded while it waited). The money is
-	// already back; finish the session without issuing anything, under
-	// the same lock takeBackCharge records that marker under, so an
-	// in-flight refund cannot be missed by either side.
-	if paymentIntentID != "" {
-		refundedFirst := false
-		err := h.Store.WithXactLock(ctx, purchaseLockKey(paymentIntentID), func(ctx context.Context, tx bun.Tx) error {
-			var err error
-			if refundedFirst, err = store.HasProcessedEventIn(ctx, tx, purchaseRefundProvider, paymentIntentID); err != nil {
-				return err
-			}
-			if refundedFirst {
-				return store.DeleteProcessedEventIn(ctx, tx, purchaseRefundProvider, paymentIntentID)
-			}
-			return nil
-		})
-		if err != nil {
-			return false, fmt.Errorf("check early purchase refund: %w", err)
-		}
-		if refundedFirst {
-			slog.Info("stripe checkout: session paid for a charge already refunded; closing it with no license",
-				"session_id", sessionID, "payment_intent", paymentIntentID, "plan_id", plan.ID, "email", email)
-			if sessionID != "" {
-				if err := h.Store.CompleteProcessedEvent(ctx, sessionClaimProvider, sessionID); err != nil {
-					slog.Error("stripe checkout: failed to record session completion", "session_id", sessionID, "error", err)
-				}
-				_ = h.Store.DeleteProcessedEvent(ctx, pendingSessionProvider, sessionID)
-			}
-			return true, nil
-		}
-	}
-
 	// Ensure user record exists so they appear in Customers
 	_ = h.Store.UpsertUser(ctx, &model.User{Email: email})
 
-	err = h.Store.CreateLicenseWithSubscription(ctx, lic, plan)
+	// A full refund for this payment intent can arrive before any
+	// license exists for it (the sale was left pending for an unrelated
+	// reason — the plan retyped, maintenance switched off, a product's
+	// feeds regated — and got refunded while it waited). The marker
+	// check and the insert below run inside one transaction, under the
+	// same lock takeBackCharge takes to record that marker: whichever
+	// side's lock is granted first is the one the other sees committed,
+	// so a refund recorded between an ordinary check and an ordinary
+	// insert running as two separate transactions cannot slip past
+	// either side.
+	if paymentIntentID != "" {
+		err = h.Store.CreateLicenseWithSubscriptionUnlessRefunded(ctx, lic, plan, purchaseLockKey(paymentIntentID), purchaseRefundProvider, paymentIntentID)
+	} else {
+		err = h.Store.CreateLicenseWithSubscription(ctx, lic, plan)
+	}
+	if errors.Is(err, store.ErrPurchaseRefundedBeforeFulfillment) {
+		slog.Info("stripe checkout: session paid for a charge already refunded; closing it with no license",
+			"session_id", sessionID, "payment_intent", paymentIntentID, "plan_id", plan.ID, "email", email)
+		if sessionID != "" {
+			if cerr := h.Store.CompleteProcessedEvent(ctx, sessionClaimProvider, sessionID); cerr != nil {
+				slog.Error("stripe checkout: failed to record session completion", "session_id", sessionID, "error", cerr)
+			}
+			_ = h.Store.DeleteProcessedEvent(ctx, pendingSessionProvider, sessionID)
+		}
+		return true, nil
+	}
 	if errors.Is(err, store.ErrPlanChanged) {
 		// The plan was retyped between resolving it and this write.
 		// Everything about the license follows from that type, so the
@@ -2595,9 +2585,11 @@ func (h *StripeHandler) takeBackCharge(ctx context.Context, data refundedCharge,
 		// fulfillCheckout checks before it ever inserts, so neither
 		// side can miss the other.
 		if data.Refunded && data.PaymentIntent != "" {
+			fulfilledMeanwhile := false
 			err := h.Store.WithXactLock(ctx, purchaseLockKey(data.PaymentIntent), func(ctx context.Context, tx bun.Tx) error {
 				if _, err := store.FindLicenseByStripePaymentIntentIn(ctx, tx, data.PaymentIntent); err == nil {
-					return nil // fulfilled between the unlocked lookup above and here
+					fulfilledMeanwhile = true // fulfilled between the unlocked lookup above and here
+					return nil
 				} else if !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
@@ -2606,6 +2598,16 @@ func (h *StripeHandler) takeBackCharge(ctx context.Context, data refundedCharge,
 			})
 			if err != nil {
 				return fmt.Errorf("record early purchase refund %s: %w", data.PaymentIntent, err)
+			}
+			if fulfilledMeanwhile {
+				// fulfillCheckout's lock won the race and created the
+				// license after the unlocked lookup above found none.
+				// Re-run against that now-current state so this refund
+				// still revokes it, through the ordinary
+				// refund-after-fulfilment path below rather than being
+				// dropped here. licenseForCharge will find lic != nil
+				// this time, so this cannot recurse more than once.
+				return h.takeBackCharge(ctx, data, cause, refundedAt)
 			}
 		}
 		return nil

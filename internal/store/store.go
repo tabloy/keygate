@@ -740,6 +740,34 @@ func (s *Store) CreateLicenseWithSubscription(ctx context.Context, l *model.Lice
 	return s.createLicenseWithSubscription(ctx, l, plan, nil, nil)
 }
 
+// CreateLicenseWithSubscriptionUnlessRefunded is CreateLicenseWithSubscription,
+// except the insert is skipped with ErrPurchaseRefundedBeforeFulfillment
+// if a refund for paymentIntentID was already recorded under lockKey.
+// The advisory lock, the marker check, and the insert all run inside
+// the one transaction createLicenseWithSubscription opens, so whichever
+// caller — this one, or whoever else takes the same lockKey to record
+// that marker — commits first is final for the other: a refund
+// recorded between an ordinary check and an ordinary insert running as
+// two separate transactions could otherwise slip past both sides.
+func (s *Store) CreateLicenseWithSubscriptionUnlessRefunded(ctx context.Context, l *model.License, plan *model.Plan, lockKey int64, refundProvider, paymentIntentID string) error {
+	return s.createLicenseWithSubscription(ctx, l, plan, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", lockKey).Exec(ctx); err != nil {
+			return err
+		}
+		refunded, err := HasProcessedEventIn(ctx, tx, refundProvider, paymentIntentID)
+		if err != nil {
+			return err
+		}
+		if !refunded {
+			return nil
+		}
+		if err := DeleteProcessedEventIn(ctx, tx, refundProvider, paymentIntentID); err != nil {
+			return err
+		}
+		return ErrPurchaseRefundedBeforeFulfillment
+	}, nil)
+}
+
 // createLicenseWithSubscription is CreateLicenseWithSubscription with
 // an optional guard after locking the plan and product, and an optional
 // callback after inserting the license and subscription. Both run in
@@ -3507,6 +3535,11 @@ var ErrPlanChanged = errors.New("the plan changed type while this license was be
 // paid purchase pending instead, and the reason travels with the
 // error so it can say which of the two it is.
 var ErrUpdatePeriodNotEnforceable = errors.New("update period is not enforceable for this product")
+
+// ErrPurchaseRefundedBeforeFulfillment: CreateLicenseWithSubscriptionUnlessRefunded
+// found a refund marker for this payment intent recorded before the
+// insert ran, so no license was written.
+var ErrPurchaseRefundedBeforeFulfillment = errors.New("purchase already refunded before fulfillment")
 
 // LockLicenseIn, LockPlanIn and LockProductIn take the row lock a
 // write of that row would take, so a caller can hold it before
