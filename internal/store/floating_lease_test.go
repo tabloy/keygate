@@ -143,6 +143,76 @@ func TestHeartbeatExtendsALiveSession(t *testing.T) {
 	}
 }
 
+// CheckOutFloatingWithLimit's expiry checks use clock_timestamp(), not
+// now(): now() is fixed at the moment a transaction began, not at the
+// moment a statement waiting on someone else's lock finally runs. A
+// checkout that is held open past a session's expiry -- exactly what
+// happens while it waits behind another transaction's lock on the
+// license row -- must still see that session as expired once it
+// finally gets to check, or it can renew a lease that CheckOut has, in
+// the meantime, already handed to somebody else.
+func TestFloatingExpiryUsesClockTimestampNotTransactionStart(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	lic := floatingLicense(t, s, ctx)
+
+	// laptop-a holds the license's one slot, on a lease short enough to
+	// expire while a competing checkout is stuck waiting on the license
+	// row lock below.
+	ttl := 150 * time.Millisecond
+	if _, err := checkOut(t, s, ctx, lic.ID, "laptop-a", ttl, 1); err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+
+	// Hold the license row lock ourselves, simulating the contention
+	// CheckOutFloatingWithLimit's own lockLicenseLimitsIn would wait
+	// on from another concurrent caller, so laptop-b's checkout below
+	// is forced to open its transaction (pinning now()) and then block
+	// before laptop-a's lease actually lapses.
+	blocker, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin blocker: %v", err)
+	}
+	if _, err := blocker.NewRaw("SELECT id FROM licenses WHERE id = ? FOR UPDATE", lic.ID).Exec(ctx); err != nil {
+		t.Fatalf("lock license row: %v", err)
+	}
+
+	type result struct {
+		isNew bool
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		sess := &model.FloatingSession{LicenseID: lic.ID, Identifier: "laptop-b", ExpiresAt: time.Now().Add(time.Hour)}
+		isNew, err := s.CheckOutFloatingWithLimit(ctx, sess, 1)
+		done <- result{isNew, err}
+	}()
+
+	// Give the goroutine time to open its transaction and start
+	// waiting on the row lock we hold, then let laptop-a's lease
+	// actually lapse while it still waits.
+	time.Sleep(30 * time.Millisecond)
+	time.Sleep(ttl)
+
+	if err := blocker.Commit(); err != nil {
+		t.Fatalf("release blocker: %v", err)
+	}
+
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("checkout for laptop-b after laptop-a's lease lapsed during the wait: %v "+
+				"(clock_timestamp() should have counted laptop-a as expired by the time the lock was granted)", res.err)
+		}
+		if !res.isNew {
+			t.Fatal("checkout for laptop-b: isNew = false, want true (a fresh slot, not a renewal of laptop-a's lease)")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("checkout for laptop-b never returned")
+	}
+}
+
 // The other half of the same story: a machine whose lease lapsed must
 // be able to take a slot again.
 //

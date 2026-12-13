@@ -118,13 +118,19 @@ func (s *Store) checkOutFloating(ctx context.Context, sess *model.FloatingSessio
 
 	// This machine may already be holding a running lease, in which
 	// case it is renewing rather than competing for a slot.
+	// clock_timestamp(), not now(): now() is fixed at the start of this
+	// transaction, which began before the FOR UPDATE wait above. A
+	// checkout that waited past another session's expiry must see it
+	// as expired by the actual time, not by a clock reading from
+	// before the wait, or it can renew a lapsed lease that CheckOut has
+	// since handed to someone else, putting the license over its limit.
 	var existing []struct {
 		ID     string         `bun:"id"`
 		SeatID sql.NullString `bun:"seat_id"`
 	}
 	if err := tx.NewRaw(`
 		SELECT id, seat_id FROM floating_sessions
-		WHERE license_id = ? AND identifier = ? AND expires_at > now()
+		WHERE license_id = ? AND identifier = ? AND expires_at > clock_timestamp()
 		FOR UPDATE
 	`, sess.LicenseID, sess.Identifier).Scan(ctx, &existing); err != nil {
 		return false, err
@@ -149,11 +155,12 @@ func (s *Store) checkOutFloating(ctx context.Context, sess *model.FloatingSessio
 		return false, tx.Commit()
 	}
 
-	// Now safely count active sessions (no other checkout can modify them while we hold the lock)
+	// Now safely count active sessions (no other checkout can modify them while we hold the lock).
+	// clock_timestamp() for the same reason as the existing-lease check above.
 	var activeCount int
 	err = tx.NewRaw(`
 		SELECT COUNT(*) FROM floating_sessions
-		WHERE license_id = ? AND expires_at > now()
+		WHERE license_id = ? AND expires_at > clock_timestamp()
 	`, sess.LicenseID).Scan(ctx, &activeCount)
 	if err != nil {
 		return false, err
