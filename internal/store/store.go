@@ -743,29 +743,54 @@ func (s *Store) CreateLicenseWithSubscription(ctx context.Context, l *model.Lice
 // CreateLicenseWithSubscriptionUnlessRefunded is CreateLicenseWithSubscription,
 // except the insert is skipped with ErrPurchaseRefundedBeforeFulfillment
 // if a refund for paymentIntentID was already recorded under lockKey.
-// The advisory lock, the marker check, and the insert all run inside
-// the one transaction createLicenseWithSubscription opens, so whichever
-// caller — this one, or whoever else takes the same lockKey to record
-// that marker — commits first is final for the other: a refund
-// recorded between an ordinary check and an ordinary insert running as
-// two separate transactions could otherwise slip past both sides.
+// The advisory lock, the marker check, and either the insert or the
+// marker's deletion all run inside the one transaction this opens, so
+// whichever caller -- this one, or whoever else takes the same lockKey
+// to record that marker -- commits first is final for the other: a
+// refund recorded between an ordinary check and an ordinary insert
+// running as two separate transactions could otherwise slip past both
+// sides.
+//
+// This cannot reuse createLicenseWithSubscription's guard hook: a
+// guard that both deletes the marker and returns an error to skip the
+// insert would roll the whole transaction back, undoing the delete
+// along with it and leaving the marker in place for the next attempt
+// to trip over again. The refunded branch below commits for itself
+// instead of returning an error for the deferred Rollback to undo.
 func (s *Store) CreateLicenseWithSubscriptionUnlessRefunded(ctx context.Context, l *model.License, plan *model.Plan, lockKey int64, refundProvider, paymentIntentID string) error {
-	return s.createLicenseWithSubscription(ctx, l, plan, func(ctx context.Context, tx bun.Tx) error {
-		if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", lockKey).Exec(ctx); err != nil {
-			return err
-		}
-		refunded, err := HasProcessedEventIn(ctx, tx, refundProvider, paymentIntentID)
-		if err != nil {
-			return err
-		}
-		if !refunded {
-			return nil
-		}
+	if err := s.prepareLicenseForInsert(l); err != nil {
+		return err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if err := LockReferencedRowsIn(ctx, tx, l.PlanID, l.ProductID); err != nil {
+		return err
+	}
+	if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", lockKey).Exec(ctx); err != nil {
+		return err
+	}
+	refunded, err := HasProcessedEventIn(ctx, tx, refundProvider, paymentIntentID)
+	if err != nil {
+		return err
+	}
+	if refunded {
 		if err := DeleteProcessedEventIn(ctx, tx, refundProvider, paymentIntentID); err != nil {
 			return err
 		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 		return ErrPurchaseRefundedBeforeFulfillment
-	}, nil)
+	}
+
+	if err := insertLicenseAndSubscriptionIn(ctx, tx, l, plan, s.feedURLTTL()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // createLicenseWithSubscription is CreateLicenseWithSubscription with
@@ -795,7 +820,23 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			return err
 		}
 	}
+	if err := insertLicenseAndSubscriptionIn(ctx, tx, l, plan, s.feedURLTTL()); err != nil {
+		return err
+	}
+	if afterInsert != nil {
+		if err := afterInsert(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
+// insertLicenseAndSubscriptionIn re-validates the plan against what
+// the caller read it as, checks update-period gating, and inserts the
+// license and (for a subscription or trial plan) its subscription row.
+// Assumes the caller already holds whatever locks it needs (the plan
+// and product rows, at least) on tx, and commits nothing itself.
+func insertLicenseAndSubscriptionIn(ctx context.Context, tx bun.Tx, l *model.License, plan *model.Plan, feedURLTTL time.Duration) error {
 	// The plan the caller read may have been retyped since — a
 	// fulfilment can sit between reading the plan and being paid, and
 	// the type decides the whole shape of the license: its status,
@@ -861,7 +902,7 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 		if err := FeedGatingLockIn(ctx, tx, l.ProductID); err != nil {
 			return err
 		}
-		ok, why, err := FeedsCanEnforcePeriodsIn(ctx, tx, l.ProductID, s.feedURLTTL())
+		ok, why, err := FeedsCanEnforcePeriodsIn(ctx, tx, l.ProductID, feedURLTTL)
 		if err != nil {
 			return err
 		}
@@ -891,13 +932,7 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			return err
 		}
 	}
-
-	if afterInsert != nil {
-		if err := afterInsert(ctx, tx); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 // FindLicenseByKey finds the licence a key opens: the licence's own key,
