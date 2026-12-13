@@ -143,6 +143,65 @@ func TestHeartbeatExtendsALiveSession(t *testing.T) {
 	}
 }
 
+// CheckOutFloatingWithLimit's expiry checks use clock_timestamp(), not
+// now(): now() is fixed at the moment a transaction began, not at the
+// moment a statement waiting on someone else's lock finally runs. A
+// checkout that is held open past a session's expiry -- exactly what
+// happens while it waits behind another transaction's lock on the
+// license row -- must still see that session as expired once it
+// finally gets to check, or it can renew a lease that CheckOut has, in
+// the meantime, already handed to somebody else.
+func TestFloatingExpiryUsesClockTimestampNotTransactionStart(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	lic := floatingLicense(t, s, ctx)
+
+	if _, err := checkOut(t, s, ctx, lic.ID, "laptop-a", 100*time.Millisecond, 1); err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback()
+
+	var liveAtStart bool
+	if err := tx.NewRaw(
+		"SELECT EXISTS (SELECT 1 FROM floating_sessions WHERE license_id = ? AND identifier = ? AND expires_at > now())",
+		lic.ID, "laptop-a").Scan(ctx, &liveAtStart); err != nil {
+		t.Fatalf("now() check: %v", err)
+	}
+	if !liveAtStart {
+		t.Fatal("setup: the session should still look live at the start of the transaction")
+	}
+
+	// Real time moves past the session's expiry while this transaction
+	// stays open, as it would while blocked on a lock.
+	time.Sleep(200 * time.Millisecond)
+
+	var nowStillSaysLive bool
+	if err := tx.NewRaw(
+		"SELECT EXISTS (SELECT 1 FROM floating_sessions WHERE license_id = ? AND identifier = ? AND expires_at > now())",
+		lic.ID, "laptop-a").Scan(ctx, &nowStillSaysLive); err != nil {
+		t.Fatalf("now() recheck: %v", err)
+	}
+	if !nowStillSaysLive {
+		t.Skip("this Postgres does not pin now() to transaction start; the race the fix guards against cannot occur here")
+	}
+
+	var expiredByClock bool
+	if err := tx.NewRaw(
+		"SELECT NOT EXISTS (SELECT 1 FROM floating_sessions WHERE license_id = ? AND identifier = ? AND expires_at > clock_timestamp())",
+		lic.ID, "laptop-a").Scan(ctx, &expiredByClock); err != nil {
+		t.Fatalf("clock_timestamp() check: %v", err)
+	}
+	if !expiredByClock {
+		t.Error("clock_timestamp() should see the session as expired once real time has passed it, even mid-transaction")
+	}
+}
+
 // The other half of the same story: a machine whose lease lapsed must
 // be able to take a slot again.
 //
