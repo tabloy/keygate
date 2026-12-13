@@ -40,8 +40,20 @@ type Store struct {
 	dsn string
 	// auditWG tracks Audit's in-flight background writes, so Close can
 	// wait for them instead of letting a shutdown race cut one off
-	// mid-insert and silently lose the row.
-	auditWG sync.WaitGroup
+	// mid-insert and silently lose the row. auditMu makes that wait
+	// safe against Audit calls still arriving as Close begins -- a
+	// background loop (the expiry checker, a webhook retry) can call
+	// Audit after main's cancel() but before this Store is closed, and
+	// WaitGroup.Add racing a Wait already in progress is undefined
+	// behavior, not just a race to lose a write cleanly. Audit only
+	// calls Add while holding auditMu, and Close sets auditClosed under
+	// the same lock before it calls Wait, so no Add can start once
+	// Close has begun, and any Add that was already in flight has
+	// finished (and released auditMu) before Close's lock acquisition
+	// can succeed.
+	auditWG     sync.WaitGroup
+	auditMu     sync.Mutex
+	auditClosed bool
 }
 
 func New(dsn string) (*Store, error) {
@@ -60,8 +72,13 @@ func New(dsn string) (*Store, error) {
 
 // Close waits for any in-flight Audit writes (each bounded by its own
 // 5s timeout) before closing the pool they write through, so a
-// shutdown cannot cut one off mid-insert.
+// shutdown cannot cut one off mid-insert. Audit calls reaching this
+// Store after Close has started are dropped rather than raced against
+// Wait; see auditMu.
 func (s *Store) Close() error {
+	s.auditMu.Lock()
+	s.auditClosed = true
+	s.auditMu.Unlock()
 	s.auditWG.Wait()
 	return s.DB.Close()
 }
@@ -1674,7 +1691,15 @@ func (s *Store) Audit(ctx context.Context, log *model.AuditLog) {
 		log.ID = newID()
 	}
 	entry := *log
+	s.auditMu.Lock()
+	if s.auditClosed {
+		s.auditMu.Unlock()
+		slog.Error("audit log write dropped: store is shutting down",
+			"entity", log.Entity, "entity_id", log.EntityID, "action", log.Action)
+		return
+	}
 	s.auditWG.Add(1)
+	s.auditMu.Unlock()
 	go func() {
 		defer s.auditWG.Done()
 		auditCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
