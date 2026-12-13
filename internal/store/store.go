@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,10 @@ type Store struct {
 	feedTTL time.Duration
 	// dsn opens the pool RunMigrations uses; see migrationDB.
 	dsn string
+	// auditWG tracks Audit's in-flight background writes, so Close can
+	// wait for them instead of letting a shutdown race cut one off
+	// mid-insert and silently lose the row.
+	auditWG sync.WaitGroup
 }
 
 func New(dsn string) (*Store, error) {
@@ -53,7 +58,13 @@ func New(dsn string) (*Store, error) {
 	return &Store{DB: db, dsn: dsn}, nil
 }
 
-func (s *Store) Close() error { return s.DB.Close() }
+// Close waits for any in-flight Audit writes (each bounded by its own
+// 5s timeout) before closing the pool they write through, so a
+// shutdown cannot cut one off mid-insert.
+func (s *Store) Close() error {
+	s.auditWG.Wait()
+	return s.DB.Close()
+}
 
 const (
 	// migrationLockWait is how long RunMigrations waits for another
@@ -1663,7 +1674,9 @@ func (s *Store) Audit(ctx context.Context, log *model.AuditLog) {
 		log.ID = newID()
 	}
 	entry := *log
+	s.auditWG.Add(1)
 	go func() {
+		defer s.auditWG.Done()
 		auditCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if entry.ProductID == "" {
