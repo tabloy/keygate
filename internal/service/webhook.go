@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -571,6 +572,8 @@ func (s *WebhookService) deliver(ctx context.Context, wh *model.Webhook, deliver
 
 	body, _ := json.Marshal(delivery.Payload)
 	sig := signPayload(body, wh.Secret)
+	ts := time.Now().Unix()
+	sigV2 := signTimestampedPayload(ts, body, wh.Secret)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", wh.URL, bytes.NewReader(body))
 	if err != nil {
@@ -579,7 +582,24 @@ func (s *WebhookService) deliver(ctx context.Context, wh *model.Webhook, deliver
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Keygate-Event", delivery.Event)
+	// X-Keygate-Signature is kept exactly as it always was -- an
+	// unsalted HMAC of the body, no timestamp -- because receivers
+	// already in production verify this literal header; changing its
+	// format would break every one of them silently. It alone can't
+	// stop a captured delivery (intercepted en route, or sitting in a
+	// merchant's own request logs) from being replayed indefinitely
+	// with a signature that still checks out, since nothing about it
+	// ever goes stale.
+	//
+	// X-Keygate-Timestamp + X-Keygate-Signature-V2 add that: V2 signs
+	// "<unix-ts>.<body>", so a receiver that checks the signature AND
+	// rejects a timestamp outside a short tolerance (Stripe's docs
+	// suggest 5 minutes) closes the replay window. Additive and
+	// opt-in -- existing integrations that only check the legacy
+	// header are unaffected; new ones should verify V2 instead.
 	req.Header.Set("X-Keygate-Signature", "sha256="+sig)
+	req.Header.Set("X-Keygate-Timestamp", strconv.FormatInt(ts, 10))
+	req.Header.Set("X-Keygate-Signature-V2", "sha256="+sigV2)
 	req.Header.Set("X-Keygate-Delivery", delivery.ID)
 
 	resp, err := s.send(ctx, req)
@@ -742,6 +762,19 @@ func GenerateWebhookSecret() string {
 
 func signPayload(payload []byte, secret string) string {
 	h := hmac.New(sha256.New, []byte(secret))
+	h.Write(payload)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// signTimestampedPayload signs "<unix-ts>.<body>" rather than the body
+// alone, the way Stripe's own webhook signatures do, so a receiver that
+// also checks the timestamp's tolerance window can tell a replayed
+// delivery from a fresh one -- the plain signPayload above can't, since
+// nothing about an unsalted HMAC of the body ever goes stale.
+func signTimestampedPayload(ts int64, payload []byte, secret string) string {
+	h := hmac.New(sha256.New, []byte(secret))
+	h.Write([]byte(strconv.FormatInt(ts, 10)))
+	h.Write([]byte("."))
 	h.Write(payload)
 	return hex.EncodeToString(h.Sum(nil))
 }
