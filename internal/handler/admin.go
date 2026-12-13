@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -686,6 +687,7 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		response.NotFound(c, "product not found")
 		return
 	}
+	stored := *p
 
 	var req struct {
 		Name                    string  `json:"name"`
@@ -1022,6 +1024,7 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "product", EntityID: p.ID, Action: "updated",
 		ActorType: "admin", ActorID: adminID(c),
+		Changes: diffColumns(&stored, p, cols),
 	})
 	response.OK(c, p)
 }
@@ -1932,6 +1935,7 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "plan", EntityID: p.ID, Action: "updated",
 		ActorType: "admin", ActorID: adminID(c),
+		Changes: diffColumns(&stored, p, cols),
 	})
 	response.OK(c, p)
 }
@@ -3775,6 +3779,31 @@ func (h *AdminHandler) ListUsers(c *gin.Context) {
 }
 
 // ─── Helpers ───
+
+// diffColumns reports, for an audit log's Changes, the old and new
+// value of each column in cols: oldv and newv must point to the same
+// struct type, and cols names are matched against each field's json
+// tag (the same name the column is known by in a PATCH request and in
+// `cols` lists like UpdatePlan's and UpdateProduct's own). Fields not
+// named in cols are left out, so an update that touched a handful of
+// columns doesn't audit the whole row.
+func diffColumns(oldv, newv any, cols []string) map[string]any {
+	ov, nv := reflect.ValueOf(oldv).Elem(), reflect.ValueOf(newv).Elem()
+	want := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		want[c] = true
+	}
+	out := make(map[string]any, len(cols))
+	t := ov.Type()
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name == "" || name == "-" || !want[name] {
+			continue
+		}
+		out[name] = map[string]any{"old": ov.Field(i).Interface(), "new": nv.Field(i).Interface()}
+	}
+	return out
+}
 
 func adminID(c *gin.Context) string {
 	v, _ := c.Get("user_id")
