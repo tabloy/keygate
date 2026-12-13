@@ -199,6 +199,9 @@ type APIKey struct {
 	LastUsed   *time.Time `json:"last_used,omitempty"`
 	LastUsedIP string     `bun:",notnull,default:''" json:"last_used_ip,omitempty"`
 	CreatedAt  time.Time  `bun:",nullzero,default:now()" json:"created_at"`
+	// ExpiresAt is optional. NULL means "never expires", matching the
+	// behaviour every key had before this column existed.
+	ExpiresAt *time.Time `bun:",nullzero" json:"expires_at,omitempty"`
 
 	Product *Product `bun:"rel:belongs-to,join:product_id=id" json:"product,omitempty"`
 }

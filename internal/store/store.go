@@ -634,6 +634,11 @@ func (s *Store) FindProductByAPIKey(ctx context.Context, keyHash string) (*model
 	err := s.DB.NewSelect().Model(ak).
 		Relation("Product").
 		Where("key_hash = ?", keyHash).
+		// An expired key is treated exactly like one that was never
+		// found: same sql.ErrNoRows the caller already handles, so a
+		// leaked key past its expiry doesn't keep working and doesn't
+		// get a different error that tells a prober it exists at all.
+		Where("expires_at IS NULL OR expires_at > now()").
 		Scan(ctx)
 	if err != nil {
 		return nil, nil, err
