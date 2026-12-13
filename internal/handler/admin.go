@@ -4437,6 +4437,20 @@ type seatsInUseError struct{ inUse, limit int }
 
 func (e *seatsInUseError) Error() string { return "SEATS_IN_USE" }
 
+// devicesInUseError refuses a change of plan that holds fewer devices,
+// or floating sessions, than the licence has activated. Mirrors
+// seatsInUseError and the portal downgrade's own overLimit check
+// (internal/payment/subscription_change.go): a change of plan here was
+// otherwise the only one of the three ways to lower a licence's device
+// limit (the others being the portal downgrade and the admin quantity
+// control) that let existing devices stay activated past the new cap.
+type devicesInUseError struct {
+	inUse, limit int
+	kind         string // "activations" or "sessions"
+}
+
+func (e *devicesInUseError) Error() string { return "DEVICES_IN_USE" }
+
 func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 	id := c.Param("id")
 	var req struct {
@@ -4583,10 +4597,26 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 			}
 			l.Quantity = qty
 		}
-		oldSeats, _ := fromPlan.Limits(locked.Quantity)
-		newSeats, _ := newPlan.Limits(l.Quantity)
+		oldSeats, oldDevices := fromPlan.Limits(locked.Quantity)
+		newSeats, newDevices := newPlan.Limits(l.Quantity)
 		if newSeats > 0 && used.People > newSeats && (oldSeats == 0 || newSeats < oldSeats) {
 			return &seatsInUseError{inUse: used.People, limit: newSeats}
+		}
+		if newDevices > 0 && (oldDevices == 0 || newDevices < oldDevices) {
+			// Checked by whichever of the two is actually in use, not
+			// by the new plan's model: a license moving off floating
+			// can still carry live floating_sessions rows (they end on
+			// their own, not on a plan change) while holding few or no
+			// activation rows, and the reverse holds moving onto
+			// floating. Picking only the new model's own counter would
+			// let real usage slip past the check in either direction.
+			n, kind := used.Activations, "activations"
+			if used.Sessions > n {
+				n, kind = used.Sessions, "sessions"
+			}
+			if n > newDevices {
+				return &devicesInUseError{inUse: n, limit: newDevices, kind: kind}
+			}
 		}
 
 		// The maintenance period follows the license type. Leaving
@@ -4718,6 +4748,13 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 			response.Conflict(c, "SEATS_IN_USE",
 				fmt.Sprintf("%d people are on or invited to this license; remove %d before moving it to a plan with %d seats", seats.inUse, seats.inUse-seats.limit, seats.limit),
 				gin.H{"in_use": seats.inUse, "seat_limit": seats.limit})
+			return
+		}
+		var devices *devicesInUseError
+		if errors.As(err, &devices) {
+			response.Conflict(c, "DEVICES_IN_USE",
+				fmt.Sprintf("%d %s are in use; remove %d before moving it to a plan with %d", devices.inUse, devices.kind, devices.inUse-devices.limit, devices.limit),
+				gin.H{"in_use": devices.inUse, "activation_limit": devices.limit, "kind": devices.kind})
 			return
 		}
 		if errors.Is(err, store.ErrPlanHasKeylessTrials) {

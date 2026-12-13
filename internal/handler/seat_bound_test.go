@@ -285,3 +285,107 @@ func TestChangePlanKeepsRoomForEveryone(t *testing.T) {
 		t.Fatalf("quantity after a move to the same plan = %d, want 4 kept", got.Quantity)
 	}
 }
+
+// An admin's change of plan removes no device either: moving to a plan
+// with fewer activations, or floating sessions, than are in use is
+// refused the same way a seat shortfall is, rather than leaving
+// existing devices validating past the new plan's limit.
+func TestChangePlanRefusesFewerDevicesThanInUse(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("skipping integration test: TEST_DATABASE_URL not set")
+	}
+	s, err := store.New(dsn)
+	if err != nil {
+		t.Skipf("skipping integration test: %v", err)
+	}
+	defer s.Close()
+	if err := s.RunMigrations("../../db/migrations"); err != nil {
+		t.Fatalf("migrations: %v", err)
+	}
+	ctx := context.Background()
+	suffix := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	prod := &model.Product{Name: "MoveDevices", Slug: "move-devices-" + suffix, Type: "desktop"}
+	if err := s.CreateProduct(ctx, prod); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(name string, maxActivations int, licenseModel string) *model.Plan {
+		p := &model.Plan{ProductID: prod.ID, Name: name, Slug: name + "-" + suffix, LicenseType: "perpetual",
+			LicenseModel: licenseModel, MaxActivations: maxActivations, Active: true}
+		if err := s.CreatePlan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	wide := plan("wide", 3, "standard")
+	narrow := plan("narrow", 2, "standard")
+	lic := &model.License{ProductID: prod.ID, PlanID: wide.ID, Email: "owner-" + suffix + "@example.com",
+		LicenseKey: "KG-DEV-" + suffix, Status: model.StatusActive}
+	if err := s.CreateLicense(ctx, lic); err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range []string{"d1", "d2", "d3"} {
+		if err := s.CreateActivation(ctx, &model.Activation{LicenseID: lic.ID, Identifier: dev, IdentifierType: "device"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &AdminHandler{Store: s}
+	move := func(planID string) (int, string) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/admin/licenses/"+lic.ID+"/change-plan", strings.NewReader(`{"plan_id":"`+planID+`"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: lic.ID}}
+		h.ChangeLicensePlan(c)
+		var out struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.Error.Code
+	}
+
+	// Three devices activated: a plan with room for only two is refused,
+	// and the license stays on its current plan.
+	if code, ec := move(narrow.ID); code != http.StatusConflict || ec != "DEVICES_IN_USE" {
+		t.Fatalf("to 2 devices with 3 activated: %d %s, want 409 DEVICES_IN_USE", code, ec)
+	}
+	got, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PlanID != wide.ID {
+		t.Fatalf("plan after the refusal = %s, want it unchanged", got.PlanID)
+	}
+
+	// A plan with room for exactly as many, or more, goes through.
+	roomy := plan("roomy", 3, "standard")
+	if code, ec := move(roomy.ID); code != http.StatusOK {
+		t.Fatalf("to 3 devices with 3 activated: %d %s", code, ec)
+	}
+
+	// A license on a floating plan, actually held by floating sessions
+	// rather than activation rows, must be checked against those
+	// sessions even when moving onto a standard plan: checking only
+	// the new plan's own model would read used.Activations, near-zero
+	// here, and let real usage slip past the new limit.
+	floaty := plan("floaty", 3, "floating")
+	if code, ec := move(floaty.ID); code != http.StatusOK {
+		t.Fatalf("to the floating plan: %d %s", code, ec)
+	}
+	for _, m := range []string{"m1", "m2", "m3"} {
+		if err := s.CheckOutFloating(ctx, &model.FloatingSession{LicenseID: lic.ID, Identifier: m,
+			ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, ec := move(narrow.ID); code != http.StatusConflict || ec != "DEVICES_IN_USE" {
+		t.Fatalf("to 2 devices with 3 floating sessions held: %d %s, want 409 DEVICES_IN_USE", code, ec)
+	}
+	got, err = s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PlanID != floaty.ID {
+		t.Fatalf("plan after the refusal = %s, want it unchanged", got.PlanID)
+	}
+}
