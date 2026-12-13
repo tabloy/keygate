@@ -15,16 +15,25 @@ import (
 // corsMiddleware guards the session against cross-site request forgery
 // and lets the dashboard's own origin read the API.
 //
-// In production a write that carries the session (or refresh) cookie is
-// refused unless the browser says it comes from this origin, by
-// net/http's CrossOriginProtection: Sec-Fetch-Site, which every current
-// browser sends and which tells scheme and port apart, else the Origin
-// against the Host (or BASE_URL's origin). The cookie is SameSite=Lax,
-// which a page on a sibling subdomain still gets, and a JSON handler
-// reads a text/plain body that needs no preflight, so the CORS answer
-// alone did not stop a forged write. A request without the cookie has
-// nothing to forge: API keys, apps (a Tauri webview sends its own
-// Origin) and Stripe authenticate in the request itself.
+// Unless this is genuine loopback dev (see Config.IsDevLoginAllowed), a
+// write that carries the session (or refresh) cookie is refused unless
+// the browser says it comes from this origin, by net/http's
+// CrossOriginProtection: Sec-Fetch-Site, which every current browser
+// sends and which tells scheme and port apart, else the Origin against
+// the Host (or BASE_URL's origin). The cookie is SameSite=Lax, which a
+// page on a sibling subdomain still gets, and a JSON handler reads a
+// text/plain body that needs no preflight, so the CORS answer alone did
+// not stop a forged write. A request without the cookie has nothing to
+// forge: API keys, apps (a Tauri webview sends its own Origin) and
+// Stripe authenticate in the request itself.
+//
+// The same gate guards the CORS answer below: ENVIRONMENT defaults to
+// "development" when unset, and "staging" is an accepted value too, so
+// gating this on "not production" let any publicly reachable server
+// left in either state skip the check above and reflect any Origin
+// with Access-Control-Allow-Credentials - letting a same-site page
+// read or write an authenticated session. Only a BASE_URL that is
+// actually this machine gets the relaxed, credentialed answer.
 func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 	csrf := http.NewCrossOriginProtection()
 	// BASE_URL's origin as a browser writes it: lower case, no default
@@ -37,7 +46,16 @@ func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 		_ = csrf.AddTrustedOrigin(scheme + "://" + host)
 	}
 	return func(c *gin.Context) {
-		if cfg.IsProduction() && carriesSession(c.Request) {
+		// Gated on anything but genuine loopback dev, not merely
+		// "not production": ENVIRONMENT defaults to "development" if
+		// unset, and "staging" is an accepted value too, so either
+		// one left running on a reachable host used to skip the CSRF
+		// check entirely and reflect any Origin with credentials
+		// below - the exact pattern that lets a same-site page read
+		// or write an authenticated admin session. Loopback dev is
+		// the one case worth the trade for a local Vite server on a
+		// different port.
+		if !cfg.IsDevLoginAllowed() && carriesSession(c.Request) {
 			if err := csrf.Check(c.Request); err != nil {
 				// The usual cause, when it is not an attack, is a
 				// BASE_URL that is not the address the browser opened,
@@ -51,7 +69,7 @@ func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 			}
 		}
 		if origin := c.GetHeader("Origin"); origin != "" {
-			if cfg.IsProduction() && origin != cfg.BaseURL {
+			if !cfg.IsDevLoginAllowed() && origin != cfg.BaseURL {
 				if c.Request.Method == http.MethodOptions {
 					response.Err(c, http.StatusForbidden, "FORBIDDEN", "origin not allowed")
 					c.Abort()
