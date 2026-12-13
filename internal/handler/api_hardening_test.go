@@ -164,6 +164,58 @@ func TestAdminKeyCannotBeBound(t *testing.T) {
 	}
 }
 
+// A key created with expires_in_days stops authenticating once that
+// time has passed, exactly like a deleted key -- a leaked CI key with
+// a 30-day expiry can't be used forever just because nobody noticed
+// and deleted it by hand.
+func TestAPIKeyExpires(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+
+	code, out := f.call(h.CreateAPIKey, http.MethodPost, "/admin/api-keys",
+		`{"name":"short-lived","scopes":["licenses:write"],"expires_in_days":1}`, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create with expiry = %d %v, want 201", code, out)
+	}
+	data, _ := out["data"].(map[string]any)
+	id, _ := data["id"].(string)
+	if data["expires_at"] == nil {
+		t.Fatalf("created key has no expires_at in response: %v", out)
+	}
+
+	rawKey, _ := data["key"].(string)
+	hash := store.HashAPIKey(rawKey)
+
+	// Not expired yet: the key still authenticates.
+	if _, _, err := f.s.FindProductByAPIKey(f.ctx, hash); err != nil {
+		t.Fatalf("fresh key with future expiry should authenticate: %v", err)
+	}
+
+	// Backdate it past its own expiry, the way a day actually elapsing
+	// would -- simulating time passing without waiting for it.
+	if _, err := f.s.DB.NewUpdate().Model((*model.APIKey)(nil)).
+		Set("expires_at = ?", time.Now().Add(-time.Hour)).
+		Where("id = ?", id).Exec(f.ctx); err != nil {
+		t.Fatalf("backdate expiry: %v", err)
+	}
+
+	if _, _, err := f.s.FindProductByAPIKey(f.ctx, hash); err == nil {
+		t.Fatalf("expired key still authenticated")
+	}
+
+	// A key created with no expires_in_days at all never expires,
+	// matching every key that existed before this column did.
+	code, out = f.call(h.CreateAPIKey, http.MethodPost, "/admin/api-keys",
+		`{"name":"no-expiry","scopes":["licenses:write"]}`, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create without expiry = %d %v, want 201", code, out)
+	}
+	data, _ = out["data"].(map[string]any)
+	if data["expires_at"] != nil {
+		t.Fatalf("key created without expires_in_days got an expiry: %v", data["expires_at"])
+	}
+}
+
 // An addon attaches only to a licence of its own product, an unknown one
 // is a 404 rather than a 500, and attaching twice returns the stored row.
 func TestAddLicenseAddonValidates(t *testing.T) {

@@ -2283,9 +2283,16 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 		ProductID string   `json:"product_id"`
 		Name      string   `json:"name" binding:"required"`
 		Scopes    []string `json:"scopes"`
+		// ExpiresInDays is optional; omitted or 0 means the key never
+		// expires, matching every key created before this existed.
+		ExpiresInDays int `json:"expires_in_days"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "name is required")
+		return
+	}
+	if req.ExpiresInDays < 0 {
+		response.BadRequest(c, "expires_in_days must not be negative")
 		return
 	}
 	if req.ProductID != "" {
@@ -2327,6 +2334,10 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 		Prefix:    prefix,
 		Scopes:    req.Scopes,
 	}
+	if req.ExpiresInDays > 0 {
+		expiresAt := time.Now().AddDate(0, 0, req.ExpiresInDays)
+		ak.ExpiresAt = &expiresAt
+	}
 	if err := h.Store.CreateAPIKey(c, ak, rawKey); err != nil {
 		if store.IsForeignKeyViolation(err) {
 			// The product it is bound to was deleted after it was checked.
@@ -2340,7 +2351,7 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "api_key", EntityID: ak.ID, Action: "created",
 		ActorType: "admin", ActorID: adminID(c),
-		Changes: map[string]any{"name": req.Name, "product_id": req.ProductID, "scopes": req.Scopes},
+		Changes: map[string]any{"name": req.Name, "product_id": req.ProductID, "scopes": req.Scopes, "expires_at": ak.ExpiresAt},
 	})
 
 	response.Created(c, gin.H{
@@ -2351,6 +2362,7 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 		"prefix":     prefix,
 		"scopes":     ak.Scopes,
 		"created_at": ak.CreatedAt,
+		"expires_at": ak.ExpiresAt,
 	})
 }
 
