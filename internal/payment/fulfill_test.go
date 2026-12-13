@@ -2,12 +2,15 @@ package payment
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -78,6 +81,130 @@ func TestFulfillCheckout_OneLicensePerSession(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("expected 2 licenses (two sessions, one replayed), got %d", n)
+	}
+}
+
+// A plain one-time purchase can be left pending for a reason that has
+// nothing to do with the charge itself (the plan retyped, maintenance
+// switched off, a product's feeds regated) and still get refunded
+// while it waits: Stripe leaves the session's payment_status at "paid"
+// after a refund, so nothing about the session says the sale is dead.
+// A later fulfilment attempt, once the original blocker clears, must
+// not create a license for money that already went back.
+func TestFulfillCheckout_RefundBeforeFulfilment(t *testing.T) {
+	s, ctx := openStore(t)
+	defer s.Close()
+	plan := seedPlan(t, s, ctx, "earlybuy", "perpetual")
+	h := &StripeHandler{Store: s}
+	email := "earlybuy-" + plan.Slug + "@example.com"
+	pi := "pi_earlybuy_" + plan.Slug
+	sessionID := "cs_earlybuy_" + plan.Slug
+	meta := map[string]string{"plan_id": plan.ID, "session_id": sessionID}
+
+	raw := fmt.Appendf(nil, `{"id":"ch_earlybuy","payment_intent":"%s","refunded":true}`, pi)
+	if err := h.onChargeRefunded(ctx, raw); err != nil {
+		t.Fatalf("early refund: %v", err)
+	}
+
+	ok, err := h.fulfillCheckout(ctx, email, "", "", pi, meta, "webhook")
+	if err != nil || !ok {
+		t.Fatalf("late completion of a refunded sale: %v %v", ok, err)
+	}
+	if _, err := s.FindLicenseByStripePaymentIntent(ctx, pi); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a refunded purchase got a license: %v", err)
+	}
+	lics, err := s.ListLicensesByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("list licenses: %v", err)
+	}
+	if len(lics) != 0 {
+		t.Fatalf("a refunded purchase got %d licenses, want 0", len(lics))
+	}
+
+	// Idempotent: a webhook retry or the success page replaying the
+	// same session finds it already closed, still with no license.
+	ok, err = h.fulfillCheckout(ctx, email, "", "", pi, meta, "verify")
+	if err != nil || !ok {
+		t.Fatalf("replay: %v %v", ok, err)
+	}
+	lics, err = s.ListLicensesByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("list licenses: %v", err)
+	}
+	if len(lics) != 0 {
+		t.Fatalf("replay created %d licenses, want 0", len(lics))
+	}
+}
+
+// TestFulfillCheckout_RefundRacesFulfillment drives the refund webhook
+// and the completion webhook at genuinely the same time, many rounds
+// over fresh payment intents, instead of the strict sequential order
+// TestFulfillCheckout_RefundBeforeFulfilment checks. Whichever side's
+// advisory lock is granted first must be the one the other side's
+// outcome follows: either no license is ever written and the refund
+// marker is gone, or a license is written and this same refund event
+// goes on to revoke it. The bug this guards against let both sides
+// commit independently of each other: a license left active despite
+// having been refunded, or a refund marker orphaned forever because
+// the license didn't exist yet when the marker was last checked.
+func TestFulfillCheckout_RefundRacesFulfillment(t *testing.T) {
+	s, ctx := openStore(t)
+	defer s.Close()
+	plan := seedPlan(t, s, ctx, "racebuy", "perpetual")
+	h := &StripeHandler{Store: s}
+
+	const rounds = 20
+	for round := range rounds {
+		email := fmt.Sprintf("racebuy-%d-%s@example.com", round, plan.Slug)
+		pi := fmt.Sprintf("pi_racebuy_%d_%s", round, plan.Slug)
+		sessionID := fmt.Sprintf("cs_racebuy_%d_%s", round, plan.Slug)
+		meta := map[string]string{"plan_id": plan.ID, "session_id": sessionID}
+		raw := fmt.Appendf(nil, `{"id":"ch_racebuy_%d","payment_intent":"%s","refunded":true}`, round, pi)
+
+		start := make(chan struct{})
+		var refundErr, fulfillErr error
+		var ok bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			refundErr = h.onChargeRefunded(ctx, raw)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			ok, fulfillErr = h.fulfillCheckout(ctx, email, "", "", pi, meta, "webhook")
+		}()
+		close(start)
+		wg.Wait()
+
+		if refundErr != nil {
+			t.Fatalf("round %d: refund: %v", round, refundErr)
+		}
+		if fulfillErr != nil {
+			t.Fatalf("round %d: fulfill: %v", round, fulfillErr)
+		}
+		if !ok {
+			t.Fatalf("round %d: fulfillCheckout did not complete", round)
+		}
+
+		if stillMarked, err := store.HasProcessedEventIn(ctx, s.DB, purchaseRefundProvider, pi); err != nil {
+			t.Fatalf("round %d: check marker: %v", round, err)
+		} else if stillMarked {
+			t.Fatalf("round %d: refund marker for %s was never consumed", round, pi)
+		}
+
+		lic, err := s.FindLicenseByStripePaymentIntent(ctx, pi)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// fulfillCheckout saw the marker first: no license, nothing
+			// left to revoke. Correct.
+		case err != nil:
+			t.Fatalf("round %d: find license: %v", round, err)
+		case lic.Status != model.StatusRevoked:
+			t.Fatalf("round %d: license %s for a refunded purchase is %q, want revoked", round, lic.ID, lic.Status)
+		}
 	}
 }
 
