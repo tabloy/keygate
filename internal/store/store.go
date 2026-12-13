@@ -939,8 +939,15 @@ func (s *Store) FindLicenseByStripeCheckoutSession(ctx context.Context, sessionI
 }
 
 func (s *Store) FindLicenseByStripePaymentIntent(ctx context.Context, paymentIntentID string) (*model.License, error) {
+	return FindLicenseByStripePaymentIntentIn(ctx, s.DB, paymentIntentID)
+}
+
+// FindLicenseByStripePaymentIntentIn is FindLicenseByStripePaymentIntent
+// run against db, so a caller holding a lock can re-check inside it
+// rather than racing its own transaction.
+func FindLicenseByStripePaymentIntentIn(ctx context.Context, db bun.IDB, paymentIntentID string) (*model.License, error) {
 	l := new(model.License)
-	return l, s.DB.NewSelect().Model(l).Where("stripe_payment_intent_id = ?", paymentIntentID).Scan(ctx)
+	return l, db.NewSelect().Model(l).Where("stripe_payment_intent_id = ?", paymentIntentID).Scan(ctx)
 }
 
 // ListLicensesByStripeCustomer returns every license bought under a

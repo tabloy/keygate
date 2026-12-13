@@ -2,7 +2,9 @@ package payment
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -78,6 +80,58 @@ func TestFulfillCheckout_OneLicensePerSession(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("expected 2 licenses (two sessions, one replayed), got %d", n)
+	}
+}
+
+// A plain one-time purchase can be left pending for a reason that has
+// nothing to do with the charge itself (the plan retyped, maintenance
+// switched off, a product's feeds regated) and still get refunded
+// while it waits: Stripe leaves the session's payment_status at "paid"
+// after a refund, so nothing about the session says the sale is dead.
+// A later fulfilment attempt, once the original blocker clears, must
+// not create a license for money that already went back.
+func TestFulfillCheckout_RefundBeforeFulfilment(t *testing.T) {
+	s, ctx := openStore(t)
+	defer s.Close()
+	plan := seedPlan(t, s, ctx, "earlybuy", "perpetual")
+	h := &StripeHandler{Store: s}
+	email := "earlybuy-" + plan.Slug + "@example.com"
+	pi := "pi_earlybuy_" + plan.Slug
+	sessionID := "cs_earlybuy_" + plan.Slug
+	meta := map[string]string{"plan_id": plan.ID, "session_id": sessionID}
+
+	raw := fmt.Appendf(nil, `{"id":"ch_earlybuy","payment_intent":"%s","refunded":true}`, pi)
+	if err := h.onChargeRefunded(ctx, raw); err != nil {
+		t.Fatalf("early refund: %v", err)
+	}
+
+	ok, err := h.fulfillCheckout(ctx, email, "", "", pi, meta, "webhook")
+	if err != nil || !ok {
+		t.Fatalf("late completion of a refunded sale: %v %v", ok, err)
+	}
+	if _, err := s.FindLicenseByStripePaymentIntent(ctx, pi); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a refunded purchase got a license: %v", err)
+	}
+	lics, err := s.ListLicensesByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("list licenses: %v", err)
+	}
+	if len(lics) != 0 {
+		t.Fatalf("a refunded purchase got %d licenses, want 0", len(lics))
+	}
+
+	// Idempotent: a webhook retry or the success page replaying the
+	// same session finds it already closed, still with no license.
+	ok, err = h.fulfillCheckout(ctx, email, "", "", pi, meta, "verify")
+	if err != nil || !ok {
+		t.Fatalf("replay: %v %v", ok, err)
+	}
+	lics, err = s.ListLicensesByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("list licenses: %v", err)
+	}
+	if len(lics) != 0 {
+		t.Fatalf("replay created %d licenses, want 0", len(lics))
 	}
 }
 
