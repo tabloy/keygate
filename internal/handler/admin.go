@@ -4603,8 +4603,15 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 			return &seatsInUseError{inUse: used.People, limit: newSeats}
 		}
 		if newDevices > 0 && (oldDevices == 0 || newDevices < oldDevices) {
+			// Checked by whichever of the two is actually in use, not
+			// by the new plan's model: a license moving off floating
+			// can still carry live floating_sessions rows (they end on
+			// their own, not on a plan change) while holding few or no
+			// activation rows, and the reverse holds moving onto
+			// floating. Picking only the new model's own counter would
+			// let real usage slip past the check in either direction.
 			n, kind := used.Activations, "activations"
-			if newPlan.LicenseModel == "floating" && used.Sessions > n {
+			if used.Sessions > n {
 				n, kind = used.Sessions, "sessions"
 			}
 			if n > newDevices {
@@ -4747,7 +4754,7 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 		if errors.As(err, &devices) {
 			response.Conflict(c, "DEVICES_IN_USE",
 				fmt.Sprintf("%d %s are in use; remove %d before moving it to a plan with %d", devices.inUse, devices.kind, devices.inUse-devices.limit, devices.limit),
-				gin.H{"in_use": devices.inUse, "device_limit": devices.limit, "kind": devices.kind})
+				gin.H{"in_use": devices.inUse, "activation_limit": devices.limit, "kind": devices.kind})
 			return
 		}
 		if errors.Is(err, store.ErrPlanHasKeylessTrials) {

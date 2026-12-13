@@ -362,4 +362,30 @@ func TestChangePlanRefusesFewerDevicesThanInUse(t *testing.T) {
 	if code, ec := move(roomy.ID); code != http.StatusOK {
 		t.Fatalf("to 3 devices with 3 activated: %d %s", code, ec)
 	}
+
+	// A license on a floating plan, actually held by floating sessions
+	// rather than activation rows, must be checked against those
+	// sessions even when moving onto a standard plan: checking only
+	// the new plan's own model would read used.Activations, near-zero
+	// here, and let real usage slip past the new limit.
+	floaty := plan("floaty", 3, "floating")
+	if code, ec := move(floaty.ID); code != http.StatusOK {
+		t.Fatalf("to the floating plan: %d %s", code, ec)
+	}
+	for _, m := range []string{"m1", "m2", "m3"} {
+		if err := s.CheckOutFloating(ctx, &model.FloatingSession{LicenseID: lic.ID, Identifier: m,
+			ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, ec := move(narrow.ID); code != http.StatusConflict || ec != "DEVICES_IN_USE" {
+		t.Fatalf("to 2 devices with 3 floating sessions held: %d %s, want 409 DEVICES_IN_USE", code, ec)
+	}
+	got, err = s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PlanID != floaty.ID {
+		t.Fatalf("plan after the refusal = %s, want it unchanged", got.PlanID)
+	}
 }
