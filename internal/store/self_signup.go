@@ -75,7 +75,7 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 			return ErrSelfSignupExists
 		}
 		if dailyCap > 0 {
-			n, err := countSelfSignupsToday(ctx, tx, l.PlanID)
+			n, err := countPlanSignupsToday(ctx, tx, l.PlanID)
 			if err != nil {
 				return err
 			}
@@ -87,19 +87,31 @@ func (s *Store) CreateSelfSignupLicense(ctx context.Context, l *model.License, p
 	}, nil)
 }
 
-// CountSelfSignupsToday returns how many self sign-up licences were
-// claimed on the plan today (UTC), wherever they have moved since. Read
-// outside the claim lock it is only a hint: CreateSelfSignupLicense
-// counts again under the lock.
+// CountSelfSignupsToday returns how many licences the plan's cap already
+// counted today (UTC): both self sign-ups and, for a plan that is also a
+// keyless trial plan, keyless trials, since both spend the same
+// signup_daily_cap. Wherever they have moved since, they still count.
+// Read outside the claim lock it is only a hint: CreateSelfSignupLicense
+// and ensureKeylessTrialIn count again under the lock.
 func (s *Store) CountSelfSignupsToday(ctx context.Context, planID string) (int, error) {
-	return countSelfSignupsToday(ctx, s.DB, planID)
+	return countPlanSignupsToday(ctx, s.DB, planID)
 }
 
-func countSelfSignupsToday(ctx context.Context, db bun.IDB, planID string) (int, error) {
+func countPlanSignupsToday(ctx context.Context, db bun.IDB, planID string) (int, error) {
 	var n int
+	// COALESCE(signup_plan_id, plan_id): both ClaimTrial and
+	// CreateSelfSignupLicense pin signup_plan_id at claim time, so a
+	// later ChangeLicensePlan cannot move which plan's cap a licence
+	// already spent. The fallback to plan_id is only for a keyless
+	// trial row written before signup_plan_id was pinned for that
+	// path; such a row still counts, but against wherever it has since
+	// moved, same as before this fix.
 	err := db.NewRaw(
-		"SELECT count(*) FROM licenses WHERE signup_plan_id = ? AND signup_source = ? AND created_at >= date_trunc('day', now(), 'UTC')",
-		planID, model.SignupSourceSelf).Scan(ctx, &n)
+		`SELECT count(*) FROM licenses
+		WHERE created_at >= date_trunc('day', now(), 'UTC')
+		AND signup_source IN (?, ?)
+		AND COALESCE(signup_plan_id, plan_id) = ?`,
+		model.SignupSourceSelf, model.SignupSourceKeyless, planID).Scan(ctx, &n)
 	return n, err
 }
 

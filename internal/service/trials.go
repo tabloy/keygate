@@ -19,10 +19,17 @@ func trialAlreadyUsed() *apperr.AppError {
 	return apperr.New(409, "TRIAL_ALREADY_USED", "the device has already used its trial for this product")
 }
 
+func trialCapReached() *apperr.AppError {
+	return apperr.New(429, "SIGNUP_LIMIT_REACHED",
+		"this plan has taken all the sign-ups it accepts today; try again tomorrow")
+}
+
 func trialError(err error) error {
 	switch {
 	case errors.Is(err, store.ErrTrialClaimExists):
 		return trialAlreadyUsed()
+	case errors.Is(err, store.ErrSignupCapReached):
+		return trialCapReached()
 	case errors.Is(err, store.ErrTrialUnavailable), errors.Is(err, store.ErrPlanChanged), errors.Is(err, sql.ErrNoRows):
 		return trialUnavailable()
 	default:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,6 +165,189 @@ func TestTrialsWithoutDeviceEnforcementAreUnchanged(t *testing.T) {
 	}
 	_, err := svc.StartTrial(f.ctx, f.plan.ID, "same-pc", "")
 	wantCode(t, err, "TRIAL_UNAVAILABLE", "keyless trial on a product without it")
+}
+
+// A keyless trial plan is also a self sign-up plan, and the two share
+// one signup_daily_cap: a keyless trial spends the same budget as a
+// self sign-up, and a self sign-up sees a keyless trial's spend.
+func TestKeylessTrialsShareTheSelfSignupCap(t *testing.T) {
+	f := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f.plan.ProductID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc := trialService(t, f)
+
+	// A keyless trial takes the plan's one sign-up for today...
+	if _, err := svc.StartTrial(f.ctx, f.plan.ID, "device-a", ""); err != nil {
+		t.Fatalf("first keyless trial should be let through: %v", err)
+	}
+	// ...so a self sign-up on the same plan is refused, not given a
+	// second, unlimited budget.
+	email := "capped-" + f.plan.CheckoutID + "@example.com"
+	w, _ := f.verify(email, f.code(email), false)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("self sign-up after a keyless trial filled the cap: %d %s", w.Code, w.Body)
+	}
+
+	// The same device's repeat request still returns its own trial: the
+	// cap gates new sign-ups, not a device going on with the one it has.
+	if again, err := svc.StartTrial(f.ctx, f.plan.ID, "device-a", ""); err != nil || again.Status != "already_activated" {
+		t.Fatalf("a device's own trial should go on past the cap: %+v %v", again, err)
+	}
+
+	// With the cap reached by a self sign-up instead, a fresh device's
+	// keyless trial is refused the same way.
+	f2 := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f2.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f2.plan.ProductID).Exec(f2.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc2 := trialService(t, f2)
+	email2 := "first-" + f2.plan.CheckoutID + "@example.com"
+	if w, _ := f2.verify(email2, f2.code(email2), false); w.Code != http.StatusCreated {
+		t.Fatalf("self sign-up: %d %s", w.Code, w.Body)
+	}
+	_, err := svc2.StartTrial(f2.ctx, f2.plan.ID, "device-z", "")
+	wantCode(t, err, "SIGNUP_LIMIT_REACHED", "keyless trial after a self sign-up filled the cap")
+}
+
+// A keyless trial's spend against its plan's signup_daily_cap must stay
+// where it was claimed, the same way CreateSelfSignupLicense already
+// pins a self sign-up's: an admin moving the license to another plan
+// (ChangeLicensePlan, simulated here with a direct update since only
+// the pinning the store enforces is under test) must not move which
+// plan's cap already paid for it.
+func TestKeylessTrialCapStaysWithTheClaimingPlan(t *testing.T) {
+	f := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f.plan.ProductID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc := trialService(t, f)
+
+	otherPlan := &model.Plan{
+		ProductID: f.plan.ProductID, Name: "Other", Slug: "other-" + f.plan.CheckoutID,
+		LicenseType: "subscription", BillingInterval: "month", LicenseModel: "standard",
+		MaxActivations: 1, SignupDailyCap: 1,
+	}
+	if err := f.s.CreatePlan(f.ctx, otherPlan); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.StartTrial(f.ctx, f.plan.ID, "device-a", "")
+	if err != nil {
+		t.Fatalf("keyless trial: %v", err)
+	}
+
+	// Move the license to otherPlan directly, as ChangeLicensePlan
+	// would: only plan_id changes, not signup_plan_id.
+	if _, err := f.s.DB.NewRaw("UPDATE licenses SET plan_id = ? WHERE id = ?", otherPlan.ID, result.LicenseID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.s.CountSelfSignupsToday(f.ctx, f.plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("original plan's count after the move = %d, want 1 (the trial stays pinned there)", n)
+	}
+	n, err = f.s.CountSelfSignupsToday(f.ctx, otherPlan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("other plan's count after the move = %d, want 0 (the moved trial must not count against it)", n)
+	}
+
+	// The original plan's cap is still spent: a second device cannot
+	// claim a trial on it today.
+	_, err = svc.StartTrial(f.ctx, f.plan.ID, "device-b", "")
+	wantCode(t, err, "SIGNUP_LIMIT_REACHED", "a second device's trial after the first moved away")
+}
+
+// ensureKeylessTrialIn and CreateSelfSignupLicense serialize on the same
+// per-product advisory lock and count claims with the same query, so a
+// cap of one spent by whichever of the two commits first must refuse
+// every other concurrent attempt of either kind, not just the ones of
+// its own kind.
+func TestKeylessTrialAndSelfSignupRaceTheSameCap(t *testing.T) {
+	skipNearUTCMidnight(t)
+	f := newSignupFixture(t, func(p *model.Plan) {
+		p.LicenseType = "trial"
+		p.TrialDays = 14
+		p.MaxActivations = 1
+		p.SignupDailyCap = 1
+	})
+	if _, err := f.s.DB.NewRaw("UPDATE products SET device_trial_enforcement = true, keyless_trials = true WHERE id = ?", f.plan.ProductID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc := trialService(t, f)
+
+	const n = 6
+	errs := make([]error, n)
+	keyless := make([]bool, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		keyless[i] = i%2 == 0
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			if keyless[i] {
+				_, err := svc.StartTrial(f.ctx, f.plan.ID, "device-race-"+string(rune('a'+i)), "")
+				errs[i] = err
+			} else {
+				errs[i] = f.s.CreateSelfSignupLicense(f.ctx, &model.License{
+					ProductID: f.plan.ProductID, PlanID: f.plan.ID,
+					Email:      "race-" + f.plan.CheckoutID + "-" + string(rune('a'+i)) + "@example.com",
+					LicenseKey: "KG-RACE-" + f.plan.CheckoutID + "-" + string(rune('a'+i)),
+					Status:     model.StatusActive, UpdatesTermsSet: true,
+				}, f.plan)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	created := 0
+	for i, err := range errs {
+		if err == nil {
+			created++
+			continue
+		}
+		if keyless[i] {
+			var appErr *apperr.AppError
+			if errors.As(err, &appErr) && (appErr.Code == "SIGNUP_LIMIT_REACHED" || appErr.Code == "TRIAL_UNAVAILABLE") {
+				continue
+			}
+			t.Fatalf("unexpected keyless trial error: %v", err)
+		}
+		if !errors.Is(err, store.ErrSignupCapReached) {
+			t.Fatalf("unexpected self sign-up error: %v", err)
+		}
+	}
+	n2, err := f.s.CountSelfSignupsToday(f.ctx, f.plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 || n2 != 1 {
+		t.Fatalf("created %d, counted %d (%v), want 1 and 1 across the mix of kinds", created, n2, err)
+	}
 }
 
 // Edges: a limit switched on later, floating trials, keyless trials on a
