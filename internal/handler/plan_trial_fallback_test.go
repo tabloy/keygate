@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -386,6 +387,54 @@ func TestUpdatePlanDeletedMeanwhile(t *testing.T) {
 		gin.Param{Key: "id", Value: p.ID})
 	if status != http.StatusNotFound {
 		t.Fatalf("pricing a plan deleted meanwhile: %d %v, want 404", status, out)
+	}
+}
+
+// A plan edit's audit row records what changed, not just that
+// something did: an investigator reading "plan updated by X" alone
+// could not tell a price change from turning on unlimited self
+// sign-up.
+func TestUpdatePlanAuditsTheFieldsThatChanged(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	p := &model.Plan{ProductID: f.prodA.ID, Name: "Diffed", Slug: "diffed-" + f.suffix, LicenseType: "perpetual",
+		LicenseModel: "standard", MaxActivations: 2, SignupDailyCap: 5, Active: true}
+	if err := f.s.CreatePlan(f.ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	status, _ := f.call(h.UpdatePlan, http.MethodPut, "/admin/plans/"+p.ID,
+		`{"max_activations":9,"signup_daily_cap":0}`, nil, gin.Param{Key: "id", Value: p.ID})
+	if status != http.StatusOK {
+		t.Fatalf("update: %d", status)
+	}
+
+	var raw string
+	for range 50 { // audits are written in the background
+		_ = f.s.DB.NewRaw(
+			`SELECT changes::text FROM audit_logs WHERE entity_id = ? AND action = 'updated' ORDER BY created_at DESC LIMIT 1`,
+			p.ID).Scan(f.ctx, &raw)
+		if raw != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if raw == "" {
+		t.Fatal("no audit row appeared")
+	}
+	var changes map[string]any
+	if err := json.Unmarshal([]byte(raw), &changes); err != nil {
+		t.Fatalf("decode changes: %v", err)
+	}
+	activations, _ := changes["max_activations"].(map[string]any)
+	if activations == nil || activations["old"] != float64(2) || activations["new"] != float64(9) {
+		t.Errorf("max_activations diff = %v, want old 2 new 9", changes["max_activations"])
+	}
+	dailyCap, _ := changes["signup_daily_cap"].(map[string]any)
+	if dailyCap == nil || dailyCap["old"] != float64(5) || dailyCap["new"] != float64(0) {
+		t.Errorf("signup_daily_cap diff = %v, want old 5 new 0", changes["signup_daily_cap"])
+	}
+	if _, untouched := changes["name"]; untouched {
+		t.Error("a field this request never touched should not appear in the diff")
 	}
 }
 
