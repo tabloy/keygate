@@ -99,11 +99,19 @@ func (s *Store) CountSelfSignupsToday(ctx context.Context, planID string) (int, 
 
 func countPlanSignupsToday(ctx context.Context, db bun.IDB, planID string) (int, error) {
 	var n int
+	// COALESCE(signup_plan_id, plan_id): both ClaimTrial and
+	// CreateSelfSignupLicense pin signup_plan_id at claim time, so a
+	// later ChangeLicensePlan cannot move which plan's cap a licence
+	// already spent. The fallback to plan_id is only for a keyless
+	// trial row written before signup_plan_id was pinned for that
+	// path; such a row still counts, but against wherever it has since
+	// moved, same as before this fix.
 	err := db.NewRaw(
 		`SELECT count(*) FROM licenses
 		WHERE created_at >= date_trunc('day', now(), 'UTC')
-		AND ((signup_plan_id = ? AND signup_source = ?) OR (plan_id = ? AND signup_source = ?))`,
-		planID, model.SignupSourceSelf, planID, model.SignupSourceKeyless).Scan(ctx, &n)
+		AND signup_source IN (?, ?)
+		AND COALESCE(signup_plan_id, plan_id) = ?`,
+		model.SignupSourceSelf, model.SignupSourceKeyless, planID).Scan(ctx, &n)
 	return n, err
 }
 

@@ -149,6 +149,10 @@ func (s *Store) ClaimTrial(ctx context.Context, deviceHash string, l *model.Lice
 	until := now.Add(time.Duration(plan.TrialDays) * 24 * time.Hour)
 	l.ValidFrom, l.ValidUntil = now, &until
 	l.SignupSource = model.SignupSourceKeyless
+	// Pinned the same way CreateSelfSignupLicense pins it: an admin
+	// moving this trial to another plan later (ChangeLicensePlan) must
+	// not move which plan's signup_daily_cap it already spent.
+	l.SignupPlanID = l.PlanID
 	currentPlan := *plan
 	err := s.createLicenseWithSubscription(ctx, l, &currentPlan, func(ctx context.Context, tx bun.Tx) error {
 		return ensureKeylessTrialIn(ctx, tx, &currentPlan)
