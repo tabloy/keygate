@@ -1165,6 +1165,10 @@ const (
 	EventActivationWentQuiet    = "activation.went_quiet"
 	EventActivationLimitReached = "activation.limit_reached"
 	EventSeatInvitePending      = "seat.invite_pending"
+	// EventLicenseDeleted fires when a finished license is deleted
+	// for good; see Store.DeleteLicense. It carries what the license
+	// itself can no longer be fetched to tell a receiver.
+	EventLicenseDeleted = "license.deleted"
 )
 
 // WebhookEvents is every event a webhook can subscribe to. Delivery
@@ -1179,6 +1183,7 @@ var WebhookEvents = []string{
 	EventLicenseQuantityChanged, EventQuotaWarning, EventQuotaExceeded,
 	EventSeatAdded, EventSeatRemoved, EventPlanChanged, EventReleasePublished, EventReleaseYanked, EventReleaseUnyanked,
 	EventLicenseNotActivated, EventActivationWentQuiet, EventActivationLimitReached, EventSeatInvitePending,
+	EventLicenseDeleted,
 }
 
 // IsValidWebhookEvent reports whether e is in WebhookEvents.

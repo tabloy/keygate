@@ -3086,6 +3086,49 @@ func (h *AdminHandler) RevokeLicense(c *gin.Context) {
 	response.OK(c, gin.H{"status": "revoked"})
 }
 
+// DeleteLicense permanently removes a finished (revoked or expired)
+// license with no payment provider link and no pending upgrade or
+// renewal checkout. Admin-only -- registered outside licWrite, so a
+// licenses:write key (meant for a merchant backend's routine
+// operations) cannot reach it; this is an operator clearing out test
+// licenses or clutter, not something CI/CD or a storefront does.
+//
+// DELETE /admin/licenses/:id
+func (h *AdminHandler) DeleteLicense(c *gin.Context) {
+	id := c.Param("id")
+	lic, err := h.Store.FindLicenseByID(c, id)
+	if err != nil {
+		response.NotFound(c, "license not found")
+		return
+	}
+	productID, err := h.Store.DeleteLicense(c, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrLicenseNotFound):
+			response.NotFound(c, "license not found")
+		case errors.Is(err, store.ErrLicenseNotRevoked):
+			response.Err(c, http.StatusConflict, "LICENSE_NOT_REVOKED", err.Error())
+		case errors.Is(err, store.ErrLicenseNotDeletable):
+			response.Err(c, http.StatusConflict, "LICENSE_NOT_DELETABLE", err.Error())
+		default:
+			response.Internal(c, err)
+		}
+		return
+	}
+	prefix, hint := h.licenseKeyHint(lic)
+	h.Store.Audit(c, &model.AuditLog{
+		Entity: "license", EntityID: id, Action: "deleted",
+		ActorType: "admin", ActorID: adminID(c), ProductID: productID,
+		Changes: map[string]any{"email": lic.Email, "plan_id": lic.PlanID, "status": lic.Status, "key_prefix": prefix, "key_hint": hint},
+	})
+	if h.Webhook != nil {
+		h.Webhook.Dispatch(c, productID, model.EventLicenseDeleted, map[string]any{
+			"license_id": id, "email": lic.Email, "product_id": productID, "plan_id": lic.PlanID, "status": lic.Status,
+		})
+	}
+	response.NoContent(c)
+}
+
 // RefundLicense is the dashboard's "cancel and revoke": it cancels the
 // licence's Stripe subscription and revokes the licence. It moves no
 // money; a refund is made in Stripe, whose charge.refunded event then

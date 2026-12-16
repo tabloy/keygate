@@ -472,6 +472,58 @@ func (s *Store) RevokeLicense(ctx context.Context, id string) error {
 	})
 }
 
+// ErrLicenseNotRevoked refuses to delete a license that is still in
+// use: deleting clears away what revoking (or expiry) has already
+// finished, it isn't a second way to end one.
+var ErrLicenseNotRevoked = errors.New("only a revoked or expired license can be deleted")
+
+// ErrLicenseNotDeletable refuses to delete a license money can still
+// move against: a payment provider link, or a pending upgrade/renewal
+// checkout a webhook could still fulfil against a license that would
+// no longer exist to fulfil it onto.
+var ErrLicenseNotDeletable = errors.New("license has a payment or pending checkout on record")
+
+// DeleteLicense permanently removes a revoked or expired license with
+// no payment provider link and no pending upgrade/renewal checkout.
+// Everything else that points at it -- activations, seats/member
+// keys, addons, usage, metered rows, floating sessions,
+// notifications, and the upgrade/renewal ledger -- goes with it via
+// each table's own ON DELETE CASCADE; the audit line this call's
+// caller is expected to write afterward is not a foreign key, so it
+// survives on purpose. Returns the license's product_id (needed for
+// the audit line and webhook once the row is gone) and
+// ErrLicenseNotFound, ErrLicenseNotRevoked, or ErrLicenseNotDeletable.
+func (s *Store) DeleteLicense(ctx context.Context, id string) (productID string, err error) {
+	err = RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		lic, lerr := LockLicenseIn(ctx, tx, id)
+		if lerr != nil {
+			if errors.Is(lerr, sql.ErrNoRows) {
+				return ErrLicenseNotFound
+			}
+			return lerr
+		}
+		if lic.Status != model.StatusRevoked && lic.Status != model.StatusExpired {
+			return ErrLicenseNotRevoked
+		}
+		if lic.PaymentProvider != "" || lic.StripeCustomerID != "" || lic.StripeSubscriptionID != "" {
+			return ErrLicenseNotDeletable
+		}
+		pending, perr := tx.NewSelect().Model((*model.LicenseUpgrade)(nil)).
+			Where("license_id = ? AND state = ?", id, model.UpgradePending).
+			Exists(ctx)
+		if perr != nil {
+			return perr
+		}
+		if pending {
+			return ErrLicenseNotDeletable
+		}
+		productID = lic.ProductID
+		_, derr := tx.NewDelete().Model((*model.License)(nil)).Where("id = ?", id).Exec(ctx)
+		return derr
+	})
+	return productID, err
+}
+
 // ErrLicenseNotSuspendable refuses to suspend a licence that is not in
 // use: suspending is for an active, trialing or past-due one. Above all
 // not a revoked one — reinstating would then hand back what was revoked.
