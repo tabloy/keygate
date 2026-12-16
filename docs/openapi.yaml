@@ -3528,6 +3528,50 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+    delete:
+      tags: [Admin Licenses]
+      summary: Delete a finished license
+      description: |
+        Requires the `admin` scope specifically -- not reachable with a
+        `licenses:write` key, since this clears out a finished test
+        license or clutter rather than something a merchant backend
+        does routinely.
+
+        Only a `revoked` or `expired` license can be deleted
+        (`LICENSE_NOT_REVOKED` otherwise), and only one with no
+        payment provider link and no pending upgrade or renewal
+        checkout (`LICENSE_NOT_DELETABLE`): deleting one money can
+        still move against could leave a webhook trying to fulfil a
+        checkout onto a license that no longer exists.
+
+        Everything that references the license -- activations,
+        seats/member keys, add-ons, usage, metered rows, floating
+        sessions, notifications, and the upgrade/renewal ledger -- is
+        removed with it. The audit log keeps the `license` / `deleted`
+        line (email, plan, status, key hint, never the key), and a
+        `license.deleted` webhook fires with what the license can no
+        longer be fetched to tell a receiver.
+      x-required-scopes: [admin]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: "`LICENSE_NOT_REVOKED`: the license is not revoked or expired; `LICENSE_NOT_DELETABLE`: a payment provider link or a pending upgrade/renewal checkout is on record"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /admin/licenses/{id}/key:
     get:
       tags: [Admin Licenses]

@@ -422,6 +422,82 @@ func TestCancelAndRevoke(t *testing.T) {
 	}
 }
 
+// DeleteLicense refuses anything but a revoked/expired license with
+// no payment or pending-checkout record, and records an audit line
+// and a license.deleted webhook once it does delete one.
+func TestDeleteLicenseRefusesAndThenDeletes(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s, Webhook: service.NewWebhookService(f.s, slog.Default(), time.Second, 1, true)}
+	if err := f.s.CreateWebhook(f.ctx, &model.Webhook{
+		ProductID: f.prodA.ID, URL: "http://127.0.0.1:9/hook", Secret: "s", Active: true,
+		Events: []string{model.EventLicenseDeleted},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := f.call(h.DeleteLicense, http.MethodDelete, "/", "", nil, gin.Param{Key: "id", Value: f.licA.ID})
+	if code != http.StatusConflict || errCode(out) != "LICENSE_NOT_REVOKED" {
+		t.Fatalf("delete an active license = %d %v, want 409 LICENSE_NOT_REVOKED", code, out)
+	}
+
+	if err := f.s.RevokeLicense(f.ctx, f.licA.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.licA.StripeCustomerID = "cus_" + f.suffix
+	if err := f.s.UpdateLicense(f.ctx, f.licA, "stripe_customer_id"); err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.call(h.DeleteLicense, http.MethodDelete, "/", "", nil, gin.Param{Key: "id", Value: f.licA.ID})
+	if code != http.StatusConflict || errCode(out) != "LICENSE_NOT_DELETABLE" {
+		t.Fatalf("delete with a payment link = %d %v, want 409 LICENSE_NOT_DELETABLE", code, out)
+	}
+
+	f.licA.StripeCustomerID = ""
+	if err := f.s.UpdateLicense(f.ctx, f.licA, "stripe_customer_id"); err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.call(h.DeleteLicense, http.MethodDelete, "/", "", nil, gin.Param{Key: "id", Value: f.licA.ID})
+	if code != http.StatusNoContent {
+		t.Fatalf("delete = %d %v, want 204", code, out)
+	}
+	if _, err := f.s.FindLicenseByID(f.ctx, f.licA.ID); err == nil {
+		t.Fatal("license still found after delete")
+	}
+	audited := func() int {
+		var n int
+		if err := f.s.DB.NewRaw("SELECT count(*) FROM audit_logs WHERE entity = 'license' AND entity_id = ? AND action = 'deleted'", f.licA.ID).Scan(f.ctx, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := 0; i < 50 && audited() == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := audited(); n != 1 {
+		t.Fatalf("audit lines for the delete = %d, want 1", n)
+	}
+	delivered := func() int {
+		var n int
+		if err := f.s.DB.NewRaw("SELECT count(*) FROM webhook_deliveries WHERE event = ? AND payload->'data'->>'license_id' = ?",
+			model.EventLicenseDeleted, f.licA.ID).Scan(f.ctx, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := 0; i < 50 && delivered() == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := delivered(); n != 1 {
+		t.Fatalf("license.deleted deliveries = %d, want 1", n)
+	}
+
+	// Already gone: a second delete is a clean 404, not an error.
+	code, out = f.call(h.DeleteLicense, http.MethodDelete, "/", "", nil, gin.Param{Key: "id", Value: f.licA.ID})
+	if code != http.StatusNotFound {
+		t.Fatalf("second delete = %d %v, want 404", code, out)
+	}
+}
+
 // Settings nothing reads are refused, and the branding values public
 // /config serves must be a URL or path and a hex colour.
 func TestSettingsRefuseDeadKeysAndBadBranding(t *testing.T) {

@@ -1169,6 +1169,10 @@ func main() {
 		// Cuts a licence loose from a subscription Stripe has
 		// finished with, so it can be managed locally again.
 		licWrite.POST("/licenses/:id/stripe/unlink", adminH.UnlinkStripeSubscription)
+		// Admin-only, not licWrite: clearing out a finished test
+		// license is an operator action, not something a merchant
+		// backend's licenses:write key should be able to do routinely.
+		admin.DELETE("/licenses/:id", adminH.DeleteLicense)
 		licWrite.GET("/licenses/:id/usage", adminH.ListLicenseUsage)
 		licWrite.POST("/licenses/:id/usage/reset", adminH.ResetLicenseUsage)
 		licWrite.GET("/licenses/:id/seats", adminH.ListLicenseSeats)
