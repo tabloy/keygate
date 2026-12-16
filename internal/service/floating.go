@@ -15,11 +15,27 @@ type FloatingService struct {
 	store    *store.Store
 	logger   *slog.Logger
 	failures FailureTracker
+	// webhook/email drive the same activation.limit_reached webhook
+	// and opt-in device-limit email LicenseService sends for a
+	// device-bound licence's cap, for a floating licence's own
+	// session cap (see ErrFloatingLimitReached below). Optional, like
+	// LicenseService's: nil means neither fires, same as before this
+	// existed.
+	webhook *WebhookService
+	email   *EmailService
 }
 
 func NewFloatingService(s *store.Store, logger *slog.Logger, failures FailureTracker) *FloatingService {
 	return &FloatingService{store: s, logger: logger, failures: failures}
 }
+
+// SetWebhook attaches the webhook service used for the floating-limit
+// notice; nil (the default) sends none.
+func (s *FloatingService) SetWebhook(w *WebhookService) { s.webhook = w }
+
+// SetEmail attaches the email service used for the floating-limit
+// notice; nil (the default) sends none.
+func (s *FloatingService) SetEmail(e *EmailService) { s.email = e }
 
 type CheckOutInput struct {
 	LicenseKey string
@@ -92,6 +108,14 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (*Chec
 		}
 		if errors.Is(err, store.ErrFloatingLimitReached) {
 			active, _ := s.store.CountActiveFloating(ctx, lic.ID)
+			// Same "every slot this licence allows is in use" condition
+			// LicenseService signals for a device-bound activation; a
+			// floating/concurrent-seat licence hitting its own session
+			// cap gets the same activation.limit_reached webhook and
+			// opt-in email instead of nothing.
+			s.store.RunInBackground(func(bgCtx context.Context) {
+				notifyLimitReached(bgCtx, s.store, s.logger, s.webhook, s.email, lic, keySeatID(lic), maxSessions, active)
+			})
 			return nil, apperr.WithDetails(
 				apperr.Conflict("FLOATING_LIMIT", "all floating sessions are in use"),
 				map[string]any{"active": active, "max": maxSessions},

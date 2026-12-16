@@ -196,8 +196,15 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
 			count, _ := s.store.CountActivations(ctx, lic.ID)
 			// Off the request path: the refused client is not kept
-			// waiting on webhook and mail bookkeeping.
-			go s.NotifyLimitReached(context.WithoutCancel(ctx), lic, seatID, max, count)
+			// waiting on webhook and mail bookkeeping. Tracked against
+			// Close (see Store.RunInBackground) rather than a bare go,
+			// so a shutdown mid-flight doesn't cut this off with a
+			// claim taken but never closed or released, which would
+			// silently drop the event/email and leave the notification
+			// row stuck for the rest of its lease.
+			s.store.RunInBackground(func(bgCtx context.Context) {
+				s.NotifyLimitReached(bgCtx, lic, seatID, max, count)
+			})
 			return nil, apperr.WithDetails(
 				apperr.Conflict("ACTIVATION_LIMIT", "maximum activations reached"),
 				map[string]any{"max": max, "current": count},

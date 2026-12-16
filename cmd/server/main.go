@@ -290,6 +290,8 @@ func main() {
 	seatSvc := service.NewSeatService(db, webhookSvc, emailSvc, logger, cfg.BaseURL)
 	entitlementSvc := service.NewEntitlementService(db, logger)
 	floatingSvc := service.NewFloatingService(db, logger, bf)
+	floatingSvc.SetWebhook(webhookSvc)
+	floatingSvc.SetEmail(emailSvc)
 
 	// ─── Release subsystem (storage + service) ───
 	// When STORAGE_* env vars aren't configured we fall back to a Disabled
