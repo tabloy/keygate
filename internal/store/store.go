@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,40 @@ type Store struct {
 	feedTTL time.Duration
 	// dsn opens the pool RunMigrations uses; see migrationDB.
 	dsn string
+	// bgWG/bgMu/bgClosed track fire-and-forget work started off the
+	// request path with RunInBackground (a webhook dispatch, a
+	// notification claim) against Close, the same way Audit's own
+	// background writes need to be: Close waits for anything already
+	// running instead of cutting it off mid-write, and anything that
+	// tries to start after Close has begun is dropped rather than
+	// raced against the Wait already in progress (WaitGroup.Add
+	// concurrent with Wait is undefined behavior, not just a race to
+	// lose cleanly).
+	bgWG     sync.WaitGroup
+	bgMu     sync.Mutex
+	bgClosed bool
+}
+
+// RunInBackground runs fn in a goroutine tracked against Close, for
+// work a request handler starts but does not want to wait on (see
+// LicenseService.NotifyLimitReached). fn gets a context with its own
+// timeout, independent of the request that triggered it, since that
+// request may finish or be canceled long before fn should give up.
+func (s *Store) RunInBackground(fn func(ctx context.Context)) {
+	s.bgMu.Lock()
+	if s.bgClosed {
+		s.bgMu.Unlock()
+		slog.Error("background work dropped: store is shutting down")
+		return
+	}
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	go func() {
+		defer s.bgWG.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		fn(ctx)
+	}()
 }
 
 func New(dsn string) (*Store, error) {
@@ -53,7 +88,16 @@ func New(dsn string) (*Store, error) {
 	return &Store{DB: db, dsn: dsn}, nil
 }
 
-func (s *Store) Close() error { return s.DB.Close() }
+// Close waits for any in-flight RunInBackground work before closing
+// the pool it writes through, so a shutdown cannot cut one off
+// mid-write; see bgWG.
+func (s *Store) Close() error {
+	s.bgMu.Lock()
+	s.bgClosed = true
+	s.bgMu.Unlock()
+	s.bgWG.Wait()
+	return s.DB.Close()
+}
 
 const (
 	// migrationLockWait is how long RunMigrations waits for another
