@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -143,40 +144,56 @@ func (c *ExpiryChecker) sendSignal(ctx context.Context, l *store.SignalCandidate
 // is retried does not send the event again. With no listener and the
 // email off, nothing is recorded. A plan that allows no devices at all
 // refuses every activation; that is not a limit being reached.
-func (s *LicenseService) NotifyLimitReached(ctx context.Context, lic *model.License, seatID string, max, current int) {
+//
+// Package-level, not a LicenseService method, because the identical
+// "every slot this licence allows is in use" condition is also reached
+// by FloatingService.CheckOut (a floating/concurrent-seat plan's own
+// session cap) -- lifecycle signals isn't specific to which kind of
+// limit was hit, so both call this with their own store/logger/webhook
+// dependencies instead of only the device-bound activation path having
+// it.
+func notifyLimitReached(ctx context.Context, st *store.Store, logger *slog.Logger, webhook *WebhookService, email *EmailService, lic *model.License, seatID string, max, current int) {
 	if max <= 0 {
 		return
 	}
 	week := strconv.FormatInt(time.Now().Unix()/int64(limitSignalEvery/time.Second), 10)
-	hook, err := s.store.HasWebhookFor(ctx, lic.ProductID, model.EventActivationLimitReached)
+	hook, err := st.HasWebhookFor(ctx, lic.ProductID, model.EventActivationLimitReached)
 	if err != nil {
-		s.logger.Error("activation limit signal: webhook lookup failed", "license_id", lic.ID, "error", err)
+		logger.Error("activation limit signal: webhook lookup failed", "license_id", lic.ID, "error", err)
 	}
 	if hook {
-		if token := s.claimLimit(ctx, lic, limitReachedTag+"hook_", week); token != "" {
+		if token := claimLimit(ctx, st, logger, lic, limitReachedTag+"hook_", week); token != "" {
 			data := map[string]any{"license_id": lic.ID, "email": lic.Email, "max": max, "current": current}
 			if seatID != "" {
 				data["seat_id"] = seatID // a member's key was refused
 			}
-			s.webhook.Dispatch(ctx, lic.ProductID, model.EventActivationLimitReached, data)
-			s.closeLimit(ctx, lic, token, "", "", "")
+			webhook.Dispatch(ctx, lic.ProductID, model.EventActivationLimitReached, data)
+			closeLimit(ctx, st, logger, lic, token, "", "", "")
 		}
 	}
 
-	if s.email == nil || lic.Email == "" || !s.email.NotifyEnabled(limitReachedEmail) {
+	if email == nil || lic.Email == "" || !email.NotifyEnabled(limitReachedEmail) {
 		return
 	}
-	if configured, err := s.email.Configured(); err != nil || !configured {
+	if configured, err := email.Configured(); err != nil || !configured {
 		return
 	}
-	if token := s.claimLimit(ctx, lic, limitReachedTag+"email_", week); token != "" {
+	if token := claimLimit(ctx, st, logger, lic, limitReachedTag+"email_", week); token != "" {
 		product := ""
 		if lic.Product != nil {
 			product = lic.Product.Name
 		}
-		subject, body := s.email.RenderActivationLimitReached(product, max)
-		s.closeLimit(ctx, lic, token, lic.Email, subject, body)
+		subject, body := email.RenderActivationLimitReached(product, max)
+		closeLimit(ctx, st, logger, lic, token, lic.Email, subject, body)
 	}
+}
+
+// NotifyLimitReached tells the install (activation.limit_reached) and,
+// if that email is switched on, the customer that a device was turned
+// away because the licence is on all the devices it allows. See
+// notifyLimitReached for the shared body.
+func (s *LicenseService) NotifyLimitReached(ctx context.Context, lic *model.License, seatID string, max, current int) {
+	notifyLimitReached(ctx, s.store, s.logger, s.webhook, s.email, lic, seatID, max, current)
 }
 
 // claimLimit claims this week's notice of one kind (prefix). The tag's
@@ -185,34 +202,34 @@ func (s *LicenseService) NotifyLimitReached(ctx context.Context, lic *model.Lice
 // one notice. A mail that failed for good leaves its row reopened; it
 // is not tried again before the next week, so a bouncing address is not
 // mailed on every refusal.
-func (s *LicenseService) claimLimit(ctx context.Context, lic *model.License, prefix, week string) string {
-	if taken, err := s.store.NoticeTaken(ctx, lic.ID, prefix+week, prefix, time.Now().Add(-limitSignalEvery)); err != nil || taken {
+func claimLimit(ctx context.Context, st *store.Store, logger *slog.Logger, lic *model.License, prefix, week string) string {
+	if taken, err := st.NoticeTaken(ctx, lic.ID, prefix+week, prefix, time.Now().Add(-limitSignalEvery)); err != nil || taken {
 		if err != nil {
-			s.logger.Error("activation limit lookup failed", "license_id", lic.ID, "error", err)
+			logger.Error("activation limit lookup failed", "license_id", lic.ID, "error", err)
 		}
 		return ""
 	}
-	token, err := s.store.ClaimNotification(ctx, lic.ID, prefix+week)
+	token, err := st.ClaimNotification(ctx, lic.ID, prefix+week)
 	if err != nil {
-		s.logger.Error("activation limit claim failed", "license_id", lic.ID, "error", err)
+		logger.Error("activation limit claim failed", "license_id", lic.ID, "error", err)
 	}
 	return token
 }
 
 // closeLimit queues the mail, if any, and closes the claim; a failure
 // hands the claim back for the next refusal.
-func (s *LicenseService) closeLimit(ctx context.Context, lic *model.License, token, to, subject, body string) {
-	switch err := s.store.EnqueueEmailAndCloseNotification(ctx, to, subject, body, token); {
+func closeLimit(ctx context.Context, st *store.Store, logger *slog.Logger, lic *model.License, token, to, subject, body string) {
+	switch err := st.EnqueueEmailAndCloseNotification(ctx, to, subject, body, token); {
 	case err == nil, errors.Is(err, store.ErrNotificationClaimLost):
 	default:
-		s.logger.Error("activation limit notice not recorded", "license_id", lic.ID, "error", err)
+		logger.Error("activation limit notice not recorded", "license_id", lic.ID, "error", err)
 		if to == "" {
 			// The event already went: keep the claim, whose row stops
 			// another this week, rather than send the event again.
 			return
 		}
-		if rerr := s.store.ReleaseNotification(ctx, token); rerr != nil {
-			s.logger.Error("activation limit claim not released", "license_id", lic.ID, "error", rerr)
+		if rerr := st.ReleaseNotification(ctx, token); rerr != nil {
+			logger.Error("activation limit claim not released", "license_id", lic.ID, "error", rerr)
 		}
 	}
 }

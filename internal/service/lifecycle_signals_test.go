@@ -349,6 +349,34 @@ func TestLifecycleSignal_LimitReachedFromActivate(t *testing.T) {
 	}
 }
 
+// A floating licence's own session cap is the same "every slot this
+// licence allows is in use" condition as a device-bound activation's
+// limit, so a refused checkout must send the same signal -- not
+// nothing, which is what happened before FloatingService was wired to
+// notifyLimitReached.
+func TestLifecycleSignal_LimitReachedFromFloatingCheckOut(t *testing.T) {
+	f := newSignalFixture(t)
+	prod := f.product(true)
+	plan := f.plan(prod, "floating", 1, 7)
+	f.exec("UPDATE plans SET floating_timeout = 30 WHERE id = ?", plan.ID)
+	lic := f.license(plan, day)
+
+	fs := NewFloatingService(f.s, slog.Default(), nil)
+	fs.SetWebhook(NewWebhookService(f.s, slog.Default(), time.Second, 1, true))
+	if _, err := fs.CheckOut(f.ctx, CheckOutInput{LicenseKey: lic.LicenseKey, Identifier: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.CheckOut(f.ctx, CheckOutInput{LicenseKey: lic.LicenseKey, Identifier: "second"}); err == nil {
+		t.Fatal("the second checkout should be refused at the session limit")
+	}
+	for i := 0; i < 50 && f.sent(model.EventActivationLimitReached, lic.ID) == 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if n := f.sent(model.EventActivationLimitReached, lic.ID); n != 1 {
+		t.Fatalf("refused floating checkout: %d limit events, want 1", n)
+	}
+}
+
 // The limit email is new mail: off unless an admin turns it on.
 func TestNotifyEnabled_DefaultOff(t *testing.T) {
 	s := openNotifyStore(t)
