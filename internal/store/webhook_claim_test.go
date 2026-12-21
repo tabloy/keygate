@@ -139,3 +139,61 @@ func TestClaimPendingDeliveriesIsExclusive(t *testing.T) {
 		t.Fatalf("after one was delivered: got %d want 2", len(got))
 	}
 }
+
+func TestReleaseWebhookClaimRequiresCurrentToken(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("skipping integration test: TEST_DATABASE_URL not set")
+	}
+	s, err := New(dsn)
+	if err != nil {
+		t.Skipf("skipping integration test: %v", err)
+	}
+	defer s.Close()
+	if err := s.RunMigrations("../../db/migrations"); err != nil {
+		t.Fatalf("migrations: %v", err)
+	}
+	ctx := context.Background()
+	suffix := time.Now().Format("150405.000000")
+	prod := &model.Product{Name: "Release Claim", Slug: "whrelease-" + suffix, Type: "desktop"}
+	if err := s.CreateProduct(ctx, prod); err != nil {
+		t.Fatal(err)
+	}
+	wh := &model.Webhook{ProductID: prod.ID, URL: "https://hooks.example.com/" + suffix, Secret: "s",
+		Events: []string{"license.created"}, Active: true}
+	if err := s.CreateWebhook(ctx, wh); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := s.DB.NewRaw("DELETE FROM webhook_deliveries WHERE webhook_id = ?", wh.ID).Exec(ctx); err != nil {
+			t.Errorf("clean up: %v", err)
+		}
+	}()
+
+	lease := time.Now().Add(time.Hour)
+	d := &model.WebhookDelivery{WebhookID: wh.ID, Event: "license.created", Status: "pending", NextRetry: &lease}
+	if err := s.CreateWebhookDelivery(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := s.ReleaseWebhookClaim(ctx, d.ID, "not-the-holder"); err != nil || released {
+		t.Fatalf("release by a stranger: released %v, %v", released, err)
+	}
+	var token string
+	var next time.Time
+	if err := s.DB.NewRaw("SELECT claim_token, next_retry FROM webhook_deliveries WHERE id = ?", d.ID).Scan(ctx, &token, &next); err != nil {
+		t.Fatal(err)
+	}
+	if token != d.ClaimToken || next.Before(lease.Add(-time.Second)) {
+		t.Fatalf("stranger changed claim: token=%q next=%v", token, next)
+	}
+
+	if released, err := s.ReleaseWebhookClaim(ctx, d.ID, d.ClaimToken); err != nil || !released {
+		t.Fatalf("release by holder: released %v, %v", released, err)
+	}
+	if err := s.DB.NewRaw("SELECT claim_token, next_retry FROM webhook_deliveries WHERE id = ?", d.ID).Scan(ctx, &token, &next); err != nil {
+		t.Fatal(err)
+	}
+	if token != "" || next.After(time.Now().Add(time.Second)) {
+		t.Fatalf("claim was not made immediately retryable: token=%q next=%v", token, next)
+	}
+}
