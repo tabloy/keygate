@@ -192,7 +192,9 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 				if lic.Product != nil {
 					productName = lic.Product.Name
 				}
-				s.email.SendQuotaWarning(lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100))
+				if err := s.email.QueueQuotaWarning(ctx, lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100)); err != nil {
+					s.logger.Error("quota warning email enqueue failed", "license_id", lic.ID, "feature", in.Feature, "error", err)
+				}
 			}
 		}
 	}
