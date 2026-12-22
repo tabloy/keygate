@@ -234,7 +234,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 	// The licence is written: from here on a failure must not lose it.
 	// A sign-in that fails leaves it mailed and in place, and the next
 	// claim signs in to it.
-	user, err := h.loginUser(c, email)
+	user, _, err := h.loginUser(c, email)
 	if err != nil {
 		slog.Error("self sign-up: licence created but sign-in failed", "license_id", l.ID, "error", err)
 	} else if err := h.Store.UpdateLicenseUser(c, l.ID, user.ID); err != nil {
@@ -287,7 +287,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 // revoked or has run out is still the address's one claim, and the
 // form says so rather than "you already have it".
 func (h *AuthHandler) signInExisting(c *gin.Context, email string, l *model.License) {
-	user, err := h.loginUser(c, email)
+	user, _, err := h.loginUser(c, email)
 	if err != nil {
 		response.Internal(c, err)
 		return
