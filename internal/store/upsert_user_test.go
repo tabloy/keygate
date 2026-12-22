@@ -2,11 +2,72 @@ package store_test
 
 import (
 	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tabloy/keygate/internal/model"
 )
+
+func TestFindOrCreateUserReportsOnlyTheWinningInsert(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	email := "created-result-" + time.Now().Format("150405.000000") + "@test.com"
+	t.Cleanup(func() { _, _ = s.DB.NewRaw("DELETE FROM users WHERE email = ?", email).Exec(context.Background()) })
+
+	first, created, err := s.FindOrCreateUser(ctx, "  "+strings.ToUpper(email)+"  ")
+	if err != nil || !created {
+		t.Fatalf("first call: user=%v created=%v err=%v; want created", first, created, err)
+	}
+	second, created, err := s.FindOrCreateUser(ctx, email)
+	if err != nil || created {
+		t.Fatalf("second call: user=%v created=%v err=%v; want existing", second, created, err)
+	}
+	if first.ID != second.ID || second.Email != email {
+		t.Fatalf("identities differ: first=%+v second=%+v", first, second)
+	}
+}
+
+func TestFindOrCreateUserReportsOneCreatorAcrossConcurrentCalls(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	email := "created-race-" + time.Now().Format("150405.000000") + "@test.com"
+	t.Cleanup(func() { _, _ = s.DB.NewRaw("DELETE FROM users WHERE email = ?", email).Exec(context.Background()) })
+
+	const workers = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var creators atomic.Int32
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, created, err := s.FindOrCreateUser(ctx, email)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if created {
+				creators.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := creators.Load(); got != 1 {
+		t.Fatalf("created=true returned %d times, want 1", got)
+	}
+}
 
 // Login upserts the user with nothing but an email — OTP has no name to
 // offer, and neither does the Stripe checkout path. The upsert used to

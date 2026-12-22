@@ -154,14 +154,14 @@ func (h *AuthHandler) OTPVerify(c *gin.Context) {
 		return
 	}
 
-	user, err := h.loginUser(c, email)
+	user, created, err := h.loginUser(c, email)
 	if err != nil {
 		response.Internal(c, err)
 		return
 	}
 
 	// Welcome email for new users
-	if h.Email != nil && time.Since(user.CreatedAt) < time.Minute {
+	if h.Email != nil && created {
 		h.Email.SendWelcome(user.Email, user.Name)
 	}
 
@@ -231,20 +231,17 @@ func (h *AuthHandler) checkCode(c *gin.Context, email, code string) bool {
 
 // loginUser returns the account for email, creating it on first login
 // and promoting it when the address is in ADMIN_EMAILS.
-func (h *AuthHandler) loginUser(c *gin.Context, email string) (*model.User, error) {
-	if err := h.Store.UpsertUser(c, &model.User{Email: email}); err != nil {
-		return nil, err
-	}
-	user, err := h.Store.FindUserByEmail(c, email)
+func (h *AuthHandler) loginUser(c *gin.Context, email string) (*model.User, bool, error) {
+	user, created, err := h.Store.FindOrCreateUser(c, email)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if h.Config.IsAdminEmail(user.Email) && user.Role == model.RoleUser {
 		if role, err := h.Store.PromoteAdminEmail(c, user.ID); err == nil {
 			user.Role = role
 		}
 	}
-	return user, nil
+	return user, created, nil
 }
 
 // startSession signs user in after a code login and records it. If
