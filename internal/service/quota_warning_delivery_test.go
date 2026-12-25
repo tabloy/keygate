@@ -75,3 +75,46 @@ func TestQuotaWarningIsQueuedOnceAtThresholdCrossing(t *testing.T) {
 	}
 	assertQueued(1)
 }
+
+// A caller that gives up must not lose the warning either. RecordUsage writes
+// the quota counter before it notifies, so a client that disconnects after
+// that commit cancels the request context the notification would otherwise
+// inherit — and the row is lost just as permanently as an SMTP failure would
+// lose it, because later usage starts above the threshold and cannot recreate
+// the crossing.
+func TestQuotaWarningIsQueuedWhenTheCallerContextIsCancelled(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("skipping integration test: TEST_DATABASE_URL not set")
+	}
+	s, err := store.New(dsn)
+	if err != nil {
+		t.Skipf("skipping integration test: %v", err)
+	}
+	defer s.Close()
+	if err := s.RunMigrations("../../db/migrations"); err != nil {
+		t.Fatalf("migrations: %v", err)
+	}
+
+	ctx := context.Background()
+	suffix := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	email := "quota-cancel-" + suffix + "@example.com"
+	t.Cleanup(func() {
+		_, _ = s.DB.NewRaw("DELETE FROM email_queue WHERE to_addr = ?", email).Exec(context.Background())
+	})
+	emailService := NewEmailService("", "", "", "", "", slog.Default(), s)
+
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := emailService.QueueQuotaWarning(gone, email, "Quota Mail", "api_calls", 8, 10, 80); err != nil {
+		t.Fatalf("queue with a cancelled context: %v", err)
+	}
+
+	var count int
+	if err := s.DB.NewRaw("SELECT count(*) FROM email_queue WHERE to_addr = ? AND status = 'pending'", email).Scan(ctx, &count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("pending quota warnings = %d, want 1", count)
+	}
+}

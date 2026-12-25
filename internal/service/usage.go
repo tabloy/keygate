@@ -182,7 +182,17 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		// Fire warning ONCE per crossing: previous reading was under
 		// threshold, current crosses it.
 		if ratio >= s.warningThreshold && prevRatio < s.warningThreshold {
-			if err := s.webhook.DispatchWithLog(ctx, lic.ProductID, model.EventQuotaWarning, map[string]any{
+			// The usage counter above has already committed, and every
+			// later reading starts above the threshold: these two
+			// notifications are the only record of this crossing there
+			// will ever be. They are written under writeContext rather
+			// than the request's ctx so a client that disconnects
+			// mid-request cannot cancel them away — losing one to that
+			// is the same permanent loss this whole path avoids.
+			notifyCtx, cancelNotify := writeContext(ctx)
+			defer cancelNotify()
+
+			if err := s.webhook.DispatchWithLog(notifyCtx, lic.ProductID, model.EventQuotaWarning, map[string]any{
 				"license_id": lic.ID, "feature": in.Feature, "used": newUsed, "limit": limit, "threshold": s.warningThreshold,
 			}); err != nil {
 				s.logger.Error("webhook dispatch failed", "event", model.EventQuotaWarning, "error", err)
@@ -192,7 +202,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 				if lic.Product != nil {
 					productName = lic.Product.Name
 				}
-				if err := s.email.QueueQuotaWarning(ctx, lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100)); err != nil {
+				if err := s.email.QueueQuotaWarning(notifyCtx, lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100)); err != nil {
 					s.logger.Error("quota warning email enqueue failed", "license_id", lic.ID, "feature", in.Feature, "error", err)
 				}
 			}

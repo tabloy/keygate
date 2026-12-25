@@ -891,6 +891,10 @@ func (s *EmailService) RenderActivationLimitReached(productName string, maxDevic
 // caller returns. Later usage starts above the threshold and cannot recreate
 // this message, so direct best-effort SMTP delivery would lose it forever on
 // a transient failure.
+//
+// The row is written under writeContext rather than the caller's ctx for the
+// same reason: a caller that gave up part-way through must not leave the
+// message unrecorded, which is the same permanent loss by a different cause.
 func (s *EmailService) QueueQuotaWarning(ctx context.Context, to, productName, feature string, used, limit int64, pct int) error {
 	if s.skipDisabled("quota_warning", to) {
 		return nil
@@ -899,7 +903,9 @@ func (s *EmailService) QueueQuotaWarning(ctx context.Context, to, productName, f
 	if s.store == nil {
 		return errors.New("queue quota warning: email store is unavailable")
 	}
-	return s.store.EnqueueEmail(ctx, to, subject, body)
+	wctx, cancel := writeContext(ctx)
+	defer cancel()
+	return s.store.EnqueueEmail(wctx, to, subject, body)
 }
 
 // RenderSeatInvite builds the seat claim email. acceptURL is the
