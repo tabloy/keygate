@@ -1316,6 +1316,9 @@ func main() {
 		logger.Error("server forced shutdown", "error", err)
 		os.Exit(1)
 	}
+	if err := emailSvc.Drain(shutdownCtx); err != nil {
+		logger.Warn("email delivery drain timed out", "error", err)
+	}
 	logger.Info("server exited gracefully")
 }
 
