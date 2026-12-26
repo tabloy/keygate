@@ -18,6 +18,7 @@ import (
 	"net/textproto"
 	"slices"
 	"strconv"
+	"sync"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -85,6 +86,7 @@ type EmailService struct {
 	enabled  bool
 	logger   *slog.Logger
 	store    *store.Store
+	wg       sync.WaitGroup
 	// tlsConfig overrides the default STARTTLS settings. Production
 	// leaves this nil so sendOnce builds the standard verify-the-
 	// chain tls.Config. Tests inject a config with
@@ -1100,7 +1102,9 @@ func (s *EmailService) RenderOTPCode(code string) (subject, body string) {
 // settings, and the handler must answer an allowed address as fast as a
 // refused one (see OTPSend).
 func (s *EmailService) SendOTPCode(to, code string) {
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		subject, body := s.RenderOTPCode(code)
 		if err := s.Send(to, subject, body); err != nil {
 			s.logger.Error("OTP email delivery failed", "to", to, "error", err)
@@ -1174,11 +1178,32 @@ func (s *EmailService) SendTrialEnding(to, productName, trialEnd string) {
 // failure: the callers are request handlers and webhooks that must not
 // wait on the mail server.
 func (s *EmailService) sendAsync(to, subject, body string) {
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		if err := s.Send(to, subject, body); err != nil {
 			s.logger.Error("email delivery failed", "to", to, "subject", subject, "error", err)
 		}
 	}()
+}
+
+// Drain waits for all in-flight background email deliveries to finish,
+// or returns ctx.Err() if the shutdown context expires first.
+func (s *EmailService) Drain(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // StartEmailQueueProcessor processes queued emails periodically.
