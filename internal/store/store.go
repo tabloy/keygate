@@ -382,6 +382,30 @@ func (s *Store) UpsertUser(ctx context.Context, u *model.User) error {
 	return err
 }
 
+// FindOrCreateUser returns the normalized login identity and whether this
+// call inserted it. The unique email constraint makes the created result
+// atomic across replicas: concurrent callers may all find the user, but only
+// the INSERT whose RowsAffected is one created it.
+func (s *Store) FindOrCreateUser(ctx context.Context, email string) (*model.User, bool, error) {
+	email = normalizeEmail(email)
+	candidate := &model.User{ID: newID(), Email: email}
+	res, err := s.DB.NewInsert().Model(candidate).
+		On("CONFLICT (email) DO NOTHING").
+		Exec(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, false, err
+	}
+	user, err := s.FindUserByEmail(ctx, email)
+	if err != nil {
+		return nil, false, err
+	}
+	return user, n == 1, nil
+}
+
 func (s *Store) FindUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	u := new(model.User)
 	return u, s.DB.NewSelect().Model(u).Where("email = ?", normalizeEmail(email)).Scan(ctx)
