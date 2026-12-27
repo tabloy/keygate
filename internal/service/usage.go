@@ -142,6 +142,17 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		)
 	}
 
+	// Detached from ctx from here on: the quota counter above has
+	// already committed, charging this call against the customer's
+	// quota. A client that disconnects right as that commit lands
+	// cancels ctx, and canceling these two writes with it would charge
+	// the quota while silently dropping the usage event and, worse,
+	// the Stripe meter row — under-billing, not the "transient blip"
+	// a log line suggests. Nothing here waits on the client any more,
+	// so there is nothing to gain from letting its disconnect cut
+	// these off.
+	writeCtx := context.WithoutCancel(ctx)
+
 	event := &model.UsageEvent{
 		LicenseID: lic.ID,
 		Feature:   in.Feature,
@@ -149,7 +160,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		Metadata:  in.Metadata,
 		IPAddress: in.IPAddress,
 	}
-	if err := s.store.RecordUsageEvent(ctx, event); err != nil {
+	if err := s.store.RecordUsageEvent(writeCtx, event); err != nil {
 		s.logger.Error("failed to record usage event", "error", err)
 	}
 
@@ -167,7 +178,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 	// an edit to the entitlement or the license before it syncs bills
 	// later usage differently, not this.
 	if quota.StripeMeterEventName != "" {
-		if err := s.store.InsertMeteredEvent(ctx, lic.ID, in.Feature, periodKey, quota.StripeMeterEventName, lic.StripeCustomerID, in.Quantity); err != nil {
+		if err := s.store.InsertMeteredEvent(writeCtx, lic.ID, in.Feature, periodKey, quota.StripeMeterEventName, lic.StripeCustomerID, in.Quantity); err != nil {
 			s.logger.Error("metered enqueue failed", "license_id", lic.ID, "feature", in.Feature, "error", err)
 		}
 	}
@@ -182,7 +193,17 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		// Fire warning ONCE per crossing: previous reading was under
 		// threshold, current crosses it.
 		if ratio >= s.warningThreshold && prevRatio < s.warningThreshold {
-			if err := s.webhook.DispatchWithLog(ctx, lic.ProductID, model.EventQuotaWarning, map[string]any{
+			// The usage counter above has already committed, and every
+			// later reading starts above the threshold: these two
+			// notifications are the only record of this crossing there
+			// will ever be. They are written under writeContext rather
+			// than the request's ctx so a client that disconnects
+			// mid-request cannot cancel them away — losing one to that
+			// is the same permanent loss this whole path avoids.
+			notifyCtx, cancelNotify := writeContext(ctx)
+			defer cancelNotify()
+
+			if err := s.webhook.DispatchWithLog(notifyCtx, lic.ProductID, model.EventQuotaWarning, map[string]any{
 				"license_id": lic.ID, "feature": in.Feature, "used": newUsed, "limit": limit, "threshold": s.warningThreshold,
 			}); err != nil {
 				s.logger.Error("webhook dispatch failed", "event", model.EventQuotaWarning, "error", err)
@@ -192,7 +213,9 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 				if lic.Product != nil {
 					productName = lic.Product.Name
 				}
-				s.email.SendQuotaWarning(lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100))
+				if err := s.email.QueueQuotaWarning(notifyCtx, lic.Email, productName, in.Feature, newUsed, limit, int(ratio*100)); err != nil {
+					s.logger.Error("quota warning email enqueue failed", "license_id", lic.ID, "feature", in.Feature, "error", err)
+				}
 			}
 		}
 	}

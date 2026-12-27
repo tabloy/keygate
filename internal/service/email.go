@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	texttemplate "text/template"
 	"time"
 	"unicode/utf8"
@@ -94,6 +95,12 @@ type EmailService struct {
 	// baseURL is the install's public address (BASE_URL), used to link
 	// customers to their portal from templates ({{.PortalURL}}).
 	baseURL string
+
+	// Background sends, for Drain. mu orders sending.Add against closed,
+	// so none starts once Drain waits.
+	mu      sync.Mutex
+	closed  bool
+	sending sync.WaitGroup
 }
 
 // SetBaseURL records the install's public address for portal links.
@@ -887,12 +894,25 @@ func (s *EmailService) RenderActivationLimitReached(productName string, maxDevic
 	}))
 }
 
-func (s *EmailService) SendQuotaWarning(to, productName, feature string, used, limit int64, pct int) {
+// QueueQuotaWarning stores the one-shot threshold notification before the
+// caller returns. Later usage starts above the threshold and cannot recreate
+// this message, so direct best-effort SMTP delivery would lose it forever on
+// a transient failure.
+//
+// The row is written under writeContext rather than the caller's ctx for the
+// same reason: a caller that gave up part-way through must not leave the
+// message unrecorded, which is the same permanent loss by a different cause.
+func (s *EmailService) QueueQuotaWarning(ctx context.Context, to, productName, feature string, used, limit int64, pct int) error {
 	if s.skipDisabled("quota_warning", to) {
-		return
+		return nil
 	}
 	subject, body := s.RenderQuotaWarning(productName, feature, used, limit, pct)
-	s.sendAsync(to, subject, body)
+	if s.store == nil {
+		return errors.New("queue quota warning: email store is unavailable")
+	}
+	wctx, cancel := writeContext(ctx)
+	defer cancel()
+	return s.store.EnqueueEmail(wctx, to, subject, body)
 }
 
 // RenderSeatInvite builds the seat claim email. acceptURL is the
@@ -1100,12 +1120,16 @@ func (s *EmailService) RenderOTPCode(code string) (subject, body string) {
 // settings, and the handler must answer an allowed address as fast as a
 // refused one (see OTPSend).
 func (s *EmailService) SendOTPCode(to, code string) {
-	go func() {
+	started := s.background(func() {
 		subject, body := s.RenderOTPCode(code)
 		if err := s.Send(to, subject, body); err != nil {
 			s.logger.Error("OTP email delivery failed", "to", to, "error", err)
 		}
-	}()
+	})
+	if !started {
+		// Not queued: the code would have run out by the next start.
+		s.logger.Error("OTP email not sent: shutting down", "to", to)
+	}
 }
 
 // RenderPlanChanged builds the notice that a license moved between plans.
@@ -1172,13 +1196,58 @@ func (s *EmailService) SendTrialEnding(to, productName, trialEnd string) {
 
 // sendAsync sends one rendered email in the background, logging a
 // failure: the callers are request handlers and webhooks that must not
-// wait on the mail server.
+// wait on the mail server. Once Drain has begun the email is queued
+// instead, and goes out after the next start.
 func (s *EmailService) sendAsync(to, subject, body string) {
-	go func() {
+	started := s.background(func() {
 		if err := s.Send(to, subject, body); err != nil {
 			s.logger.Error("email delivery failed", "to", to, "subject", subject, "error", err)
 		}
+	})
+	if started {
+		return
+	}
+	err := errors.New("shutting down, and no queue to leave it in")
+	if s.store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = s.store.EnqueueEmail(ctx, to, subject, body)
+	}
+	if err != nil {
+		s.logger.Error("email not sent", "to", to, "subject", subject, "error", err)
+	}
+}
+
+// background runs send in a goroutine Drain waits for, and reports
+// whether it did: not once Drain has begun.
+func (s *EmailService) background(send func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.sending.Go(send)
+	return true
+}
+
+// Drain stops background sends and waits for those under way, until ctx
+// ends. Called on shutdown, so an email a request was answered for (a
+// login code above all) is not lost with the process.
+func (s *EmailService) Drain(ctx context.Context) error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.sending.Wait()
+		close(done)
 	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // StartEmailQueueProcessor processes queued emails periodically.
