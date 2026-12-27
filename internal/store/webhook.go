@@ -129,6 +129,25 @@ func (s *Store) RenewWebhookClaim(ctx context.Context, id, token string, lease t
 	return n == 1, err
 }
 
+// ReleaseWebhookClaim gives pending work back immediately when its
+// current holder cannot start the delivery. The token condition keeps a
+// stale sender from releasing a claim another replica has since taken.
+func (s *Store) ReleaseWebhookClaim(ctx context.Context, id, token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	res, err := s.DB.NewRaw(`
+		UPDATE webhook_deliveries SET next_retry = now(), claim_token = ''
+		 WHERE id = ? AND claim_token = ? AND status = 'pending'`,
+		id, token,
+	).Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // FinishWebhookDelivery records the outcome of an attempt on a delivery
 // the caller holds, and lets go of it. It is keyed by the token like
 // RenewWebhookClaim: a sender that stalled past its lease must not

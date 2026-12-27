@@ -1319,6 +1319,10 @@ func main() {
 	if err := emailSvc.Drain(shutdownCtx); err != nil {
 		logger.Error("emails still being sent at the shutdown deadline", "error", err)
 	}
+	if err := webhookSvc.Shutdown(shutdownCtx); err != nil {
+		logger.Error("webhook deliveries did not drain before shutdown deadline", "error", err)
+		return
+	}
 	logger.Info("server exited gracefully")
 }
 

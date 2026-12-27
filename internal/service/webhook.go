@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -42,6 +43,9 @@ type WebhookService struct {
 	maxRetries   int
 	allowPrivate bool
 	sem          chan struct{} // concurrency limiter
+	workMu       sync.Mutex
+	workWG       sync.WaitGroup
+	closed       bool
 }
 
 // ErrPrivateTarget is returned when a webhook URL points at a loopback,
@@ -77,6 +81,63 @@ func NewWebhookService(s *store.Store, logger *slog.Logger, httpTimeout time.Dur
 		return svc.guardTarget(req.Context(), req.URL)
 	}
 	return svc
+}
+
+// Shutdown stops accepting asynchronous deliveries and waits for every
+// delivery already accepted by this process to finish.
+func (s *WebhookService) Shutdown(ctx context.Context) error {
+	s.workMu.Lock()
+	s.closed = true
+	s.workMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.workWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// startDelivery admits one asynchronous delivery while the service is open.
+// Admitted work is counted before its goroutine starts so Shutdown cannot
+// race past a delivery that is waiting for a concurrency slot.
+func (s *WebhookService) startDelivery(wh *model.Webhook, delivery *model.WebhookDelivery) bool {
+	s.workMu.Lock()
+	if s.closed {
+		s.workMu.Unlock()
+		return false
+	}
+	s.workWG.Add(1)
+	s.workMu.Unlock()
+
+	go func() {
+		defer s.workWG.Done()
+		s.sem <- struct{}{}
+		defer func() { <-s.sem }()
+		s.deliver(context.Background(), wh, delivery)
+	}()
+	return true
+}
+
+// releaseRejectedDelivery makes a claimed row immediately available to
+// another replica when shutdown has closed this process's admission gate.
+func (s *WebhookService) releaseRejectedDelivery(delivery *model.WebhookDelivery) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	released, err := s.store.ReleaseWebhookClaim(ctx, delivery.ID, delivery.ClaimToken)
+	if err != nil {
+		s.logger.Error("webhook claim release failed", "delivery_id", delivery.ID, "error", err)
+		return
+	}
+	if released {
+		delivery.ClaimToken = ""
+	}
 }
 
 // newWebhookClient builds the delivery client. The non-public-address
@@ -501,11 +562,9 @@ func (s *WebhookService) DispatchWithLog(ctx context.Context, productID, event s
 			s.logger.Error("webhook delivery create failed", "webhook_id", wh.ID, "error", err)
 			continue
 		}
-		go func() {
-			s.sem <- struct{}{}        // acquire
-			defer func() { <-s.sem }() // release
-			s.deliver(context.Background(), wh, delivery)
-		}()
+		if !s.startDelivery(wh, delivery) {
+			s.releaseRejectedDelivery(delivery)
+		}
 	}
 	return nil
 }
@@ -680,11 +739,9 @@ func (s *WebhookService) Redispatch(ctx context.Context, deliveryID string) (*mo
 	if err := s.store.CreateWebhookDelivery(ctx, fresh); err != nil {
 		return nil, err
 	}
-	go func() {
-		s.sem <- struct{}{}
-		defer func() { <-s.sem }()
-		s.deliver(context.Background(), wh, fresh)
-	}()
+	if !s.startDelivery(wh, fresh) {
+		s.releaseRejectedDelivery(fresh)
+	}
 	return fresh, nil
 }
 
@@ -713,11 +770,9 @@ func (s *WebhookService) ProcessRetries(ctx context.Context) {
 			s.finish(ctx, d)
 			continue
 		}
-		go func(wh *model.Webhook, d *model.WebhookDelivery) {
-			s.sem <- struct{}{}
-			defer func() { <-s.sem }()
-			s.deliver(context.Background(), wh, d)
-		}(wh, d)
+		if !s.startDelivery(wh, d) {
+			s.releaseRejectedDelivery(d)
+		}
 	}
 }
 
