@@ -740,6 +740,28 @@ func (s *Store) CreateLicenseWithSubscription(ctx context.Context, l *model.Lice
 	return s.createLicenseWithSubscription(ctx, l, plan, nil, nil)
 }
 
+// CreateLicenseUnlessRefunded is CreateLicenseWithSubscription, refused
+// with ErrPurchaseRefunded when a refund of paymentIntentID is on record
+// under refundProvider. The check and the insert share one transaction
+// holding lockKey, the lock the refund is recorded under, so neither can
+// miss the other. The record stays: it is what refuses every later
+// attempt, whatever became of the session's own markers.
+func (s *Store) CreateLicenseUnlessRefunded(ctx context.Context, l *model.License, plan *model.Plan, lockKey int64, refundProvider, paymentIntentID string) error {
+	return s.createLicenseWithSubscription(ctx, l, plan, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", lockKey).Exec(ctx); err != nil {
+			return err
+		}
+		refunded, err := HasProcessedEventIn(ctx, tx, refundProvider, paymentIntentID)
+		if err != nil {
+			return err
+		}
+		if refunded {
+			return ErrPurchaseRefunded
+		}
+		return nil
+	}, nil)
+}
+
 // createLicenseWithSubscription is CreateLicenseWithSubscription with
 // an optional guard after locking the plan and product, and an optional
 // callback after inserting the license and subscription. Both run in
@@ -939,8 +961,14 @@ func (s *Store) FindLicenseByStripeCheckoutSession(ctx context.Context, sessionI
 }
 
 func (s *Store) FindLicenseByStripePaymentIntent(ctx context.Context, paymentIntentID string) (*model.License, error) {
+	return FindLicenseByStripePaymentIntentIn(ctx, s.DB, paymentIntentID)
+}
+
+// FindLicenseByStripePaymentIntentIn is FindLicenseByStripePaymentIntent
+// on a given connection or transaction.
+func FindLicenseByStripePaymentIntentIn(ctx context.Context, db bun.IDB, paymentIntentID string) (*model.License, error) {
 	l := new(model.License)
-	return l, s.DB.NewSelect().Model(l).Where("stripe_payment_intent_id = ?", paymentIntentID).Scan(ctx)
+	return l, db.NewSelect().Model(l).Where("stripe_payment_intent_id = ?", paymentIntentID).Scan(ctx)
 }
 
 // ListLicensesByStripeCustomer returns every license bought under a
@@ -3500,6 +3528,10 @@ var ErrPlanChanged = errors.New("the plan changed type while this license was be
 // paid purchase pending instead, and the reason travels with the
 // error so it can say which of the two it is.
 var ErrUpdatePeriodNotEnforceable = errors.New("update period is not enforceable for this product")
+
+// ErrPurchaseRefunded: the payment a license was about to be created for
+// has already been given back.
+var ErrPurchaseRefunded = errors.New("purchase already refunded")
 
 // LockLicenseIn, LockPlanIn and LockProductIn take the row lock a
 // write of that row would take, so a caller can hold it before

@@ -235,22 +235,25 @@ func (h *AuthHandler) Providers(c *gin.Context) {
 // forwards for; the Vite dev proxy does neither (it rewrites Host to
 // the target and adds no X-Forwarded-For).
 func (h *AuthHandler) devLoginOpen(c *gin.Context) bool {
-	if !h.Config.IsDevLoginAllowed() {
-		return false
-	}
+	return h.Config.IsDevLoginAllowed() && FromThisMachine(c.Request)
+}
+
+// FromThisMachine reports whether a request was made on the machine the
+// server runs on (see devLoginOpen for what that takes).
+func FromThisMachine(r *http.Request) bool {
 	for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-IP"} {
-		if c.Request.Header.Get(name) != "" {
+		if r.Header.Get(name) != "" {
 			return false
 		}
 	}
-	peer, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
 	}
 	if ip := net.ParseIP(peer); ip == nil || !ip.IsLoopback() {
 		return false
 	}
-	return isLoopbackHost(c.Request.Host)
+	return isLoopbackHost(r.Host)
 }
 
 // isLoopbackHost reports whether a Host header, with or without a
