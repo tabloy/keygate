@@ -142,6 +142,17 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		)
 	}
 
+	// Detached from ctx from here on: the quota counter above has
+	// already committed, charging this call against the customer's
+	// quota. A client that disconnects right as that commit lands
+	// cancels ctx, and canceling these two writes with it would charge
+	// the quota while silently dropping the usage event and, worse,
+	// the Stripe meter row — under-billing, not the "transient blip"
+	// a log line suggests. Nothing here waits on the client any more,
+	// so there is nothing to gain from letting its disconnect cut
+	// these off.
+	writeCtx := context.WithoutCancel(ctx)
+
 	event := &model.UsageEvent{
 		LicenseID: lic.ID,
 		Feature:   in.Feature,
@@ -149,7 +160,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 		Metadata:  in.Metadata,
 		IPAddress: in.IPAddress,
 	}
-	if err := s.store.RecordUsageEvent(ctx, event); err != nil {
+	if err := s.store.RecordUsageEvent(writeCtx, event); err != nil {
 		s.logger.Error("failed to record usage event", "error", err)
 	}
 
@@ -167,7 +178,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 	// an edit to the entitlement or the license before it syncs bills
 	// later usage differently, not this.
 	if quota.StripeMeterEventName != "" {
-		if err := s.store.InsertMeteredEvent(ctx, lic.ID, in.Feature, periodKey, quota.StripeMeterEventName, lic.StripeCustomerID, in.Quantity); err != nil {
+		if err := s.store.InsertMeteredEvent(writeCtx, lic.ID, in.Feature, periodKey, quota.StripeMeterEventName, lic.StripeCustomerID, in.Quantity); err != nil {
 			s.logger.Error("metered enqueue failed", "license_id", lic.ID, "feature", in.Feature, "error", err)
 		}
 	}

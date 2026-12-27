@@ -167,6 +167,63 @@ func TestIdempotencyAbandon_FreesSlot(t *testing.T) {
 	}
 }
 
+// A claim that wins the slot (nil, nil) must always be backed by a
+// real row it just inserted. Before the fix, a row IdempotencyAbandon
+// deleted between a losing caller's INSERT (conflict, 0 rows) and its
+// followup SELECT read back as "gone", which the old code treated as
+// "claimed by this caller" without ever writing one -- so a second
+// concurrent caller could reach that exact same conclusion over the
+// same vanished row, and both would go on to run the handler for one
+// key at once (the double-count IDEMPOTENCY_IN_FLIGHT exists to
+// prevent). The window is a few milliseconds wide, so this drives
+// heavy concurrent claim/abandon churn over many rounds, checking the
+// invariant right after every win, instead of relying on one lucky
+// interleaving.
+func TestIdempotencyClaim_WinnerAlwaysHasABackingRow(t *testing.T) {
+	s := setupTestDB(t)
+	ctx := context.Background()
+	endpoint := "/api/v1/license/activate"
+	const hash = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+	const rounds, attempts = 60, 6
+	for round := range rounds {
+		key := "abandon-race-" + strconv.FormatInt(testTime(), 10) + "-" + strconv.Itoa(round)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range attempts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				row, err := s.IdempotencyClaim(ctx, key, endpoint, hash)
+				if err != nil {
+					t.Errorf("round %d: claim: %v", round, err)
+					return
+				}
+				if row != nil {
+					return // saw it in-flight or cached; not a winner
+				}
+				// Won the slot: there must be a real row backing this
+				// claim right now, or whoever else reached the same
+				// conclusion over the same vanished row is about to
+				// run the handler alongside this one.
+				var n int
+				if err := s.DB.NewRaw(`SELECT count(*) FROM idempotency_keys WHERE key = ? AND endpoint = ?`,
+					key, endpoint).Scan(ctx, &n); err != nil {
+					t.Errorf("round %d: count: %v", round, err)
+					return
+				}
+				if n != 1 {
+					t.Errorf("round %d: claimed the slot but %d rows exist for it, want 1", round, n)
+				}
+				s.IdempotencyAbandon(ctx, key, endpoint)
+			}()
+		}
+		close(start)
+		wg.Wait()
+	}
+}
+
 // testTime returns a unique-ish time stamp for test key uniqueness
 // when tests run in parallel.
 func testTime() int64 {

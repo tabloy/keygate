@@ -52,43 +52,61 @@ var (
 // INSERT succeeding; the other sees the row via SELECT and returns
 // in-flight.
 func (s *Store) IdempotencyClaim(ctx context.Context, key, endpoint, bodyHash string) (*model.IdempotencyKey, error) {
-	// Try to insert a fresh row.
-	res, err := s.DB.NewRaw(`
-		INSERT INTO idempotency_keys (key, endpoint, body_hash, response_status, response_body, response_complete, created_at, expires_at)
-		VALUES (?, ?, ?, 0, '', false, now(), now() + interval '24 hours')
-		ON CONFLICT (key, endpoint) DO UPDATE SET
-			body_hash = EXCLUDED.body_hash, response_status = 0, response_body = '',
-			response_complete = false, created_at = now(), expires_at = EXCLUDED.expires_at
-		WHERE idempotency_keys.expires_at < now()
-	`, key, endpoint, bodyHash).Exec(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rows, _ := res.RowsAffected()
-	if rows == 1 {
-		// We claimed the slot. Caller runs the handler.
-		return nil, nil
-	}
-
-	// Row already existed. Read it back.
-	row := new(model.IdempotencyKey)
-	err = s.DB.NewRaw(`
-		SELECT key, endpoint, body_hash, response_status, response_body, response_complete, created_at, expires_at
-		FROM idempotency_keys
-		WHERE key = ? AND endpoint = ?
-	`, key, endpoint).Scan(ctx, &row.Key, &row.Endpoint, &row.BodyHash, &row.ResponseStatus, &row.ResponseBody, &row.ResponseComplete, &row.CreatedAt, &row.ExpiresAt)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// Extremely rare: the row vanished between INSERT failing
-			// and SELECT — TTL cleanup ran in the gap. Treat as fresh.
+	// A retry loop, not a single attempt: the row this call's INSERT
+	// lost the conflict against can be deleted by IdempotencyAbandon
+	// (the in-flight request it belonged to failed) in the gap before
+	// the SELECT below runs. That slot is free again, not "fresh for
+	// this caller" — claiming it without actually inserting a row
+	// would let a second concurrent caller, whose INSERT now also
+	// finds nothing to conflict with, believe the same thing at the
+	// same time, and both run the handler together for one key. Retry
+	// the INSERT instead; a bound of a few attempts is enough to ride
+	// out that one-statement window; TTL cleanup, by contrast, never
+	// causes this, since it only ever removes rows the WHERE clause
+	// above already treats as claimable.
+	const maxAttempts = 5
+	for attempt := 0; ; attempt++ {
+		res, err := s.DB.NewRaw(`
+			INSERT INTO idempotency_keys (key, endpoint, body_hash, response_status, response_body, response_complete, created_at, expires_at)
+			VALUES (?, ?, ?, 0, '', false, now(), now() + interval '24 hours')
+			ON CONFLICT (key, endpoint) DO UPDATE SET
+				body_hash = EXCLUDED.body_hash, response_status = 0, response_body = '',
+				response_complete = false, created_at = now(), expires_at = EXCLUDED.expires_at
+			WHERE idempotency_keys.expires_at < now()
+		`, key, endpoint, bodyHash).Exec(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows, _ := res.RowsAffected()
+		if rows == 1 {
+			// We claimed the slot. Caller runs the handler.
 			return nil, nil
 		}
-		return nil, err
+
+		// Row already existed at INSERT time. Read it back.
+		row := new(model.IdempotencyKey)
+		err = s.DB.NewRaw(`
+			SELECT key, endpoint, body_hash, response_status, response_body, response_complete, created_at, expires_at
+			FROM idempotency_keys
+			WHERE key = ? AND endpoint = ?
+		`, key, endpoint).Scan(ctx, &row.Key, &row.Endpoint, &row.BodyHash, &row.ResponseStatus, &row.ResponseBody, &row.ResponseComplete, &row.CreatedAt, &row.ExpiresAt)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				// Gone by the time we looked: an abandoned slot freed
+				// up between our INSERT and this SELECT. Retry the
+				// claim rather than assume we own it.
+				if attempt+1 < maxAttempts {
+					continue
+				}
+				return nil, errors.New("idempotency: could not claim slot after repeated abandons")
+			}
+			return nil, err
+		}
+		if row.BodyHash != bodyHash {
+			return nil, ErrIdempotencyBodyMismatch
+		}
+		return row, nil
 	}
-	if row.BodyHash != bodyHash {
-		return nil, ErrIdempotencyBodyMismatch
-	}
-	return row, nil
 }
 
 // IdempotencyComplete writes the final response into the slot. Only the
