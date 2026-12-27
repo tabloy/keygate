@@ -266,8 +266,14 @@ func (s *Store) MarkPausedSeats(ctx context.Context, licenseID string, seats []*
 // canceled is not among stoppedStatuses (one may work while an expiry an
 // operator set lies ahead). col prefixes the licence's columns: "l." for
 // a query that names the licence l, "" for one that reads it alone.
+//
+// clock_timestamp(), not now(): both callers run this inside a
+// transaction that only reaches it after waiting on a license row
+// lock (lockLicenseLimitsIn), so now() -- fixed at that transaction's
+// start, before the wait -- can still read a canceled license's
+// valid_until as ahead of the actual time once the wait is over.
 func canceledEndedSQL(col string) string {
-	return col + `status = 'canceled' AND (` + col + `valid_until IS NULL OR ` + col + `valid_until <= now())`
+	return col + `status = 'canceled' AND (` + col + `valid_until IS NULL OR ` + col + `valid_until <= clock_timestamp())`
 }
 
 func keyHeldIn(ctx context.Context, tx bun.Tx, licenseID, seatID, key string) (bool, error) {
