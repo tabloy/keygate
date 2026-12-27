@@ -24,13 +24,21 @@ import (
 // OTPSend handles POST /api/v1/auth/otp/send
 func (h *AuthHandler) OTPSend(c *gin.Context) {
 	var req struct {
-		Email string `json:"email" binding:"required,email"`
+		Email    string `json:"email" binding:"required,email"`
+		LinkOIDC bool   `json:"link_oidc"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "valid email is required")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if req.LinkOIDC {
+		link, prefix := h.oidcOTPLink(c, email)
+		if link != nil {
+			h.sendScopedCode(c, email, true, prefix)
+		}
+		return
+	}
 	h.sendCode(c, email, true)
 }
 
@@ -39,6 +47,10 @@ func (h *AuthHandler) OTPSend(c *gin.Context) {
 // claiming a licence on a plan the operator opened is itself the
 // sign-up that gate is about.
 func (h *AuthHandler) sendCode(c *gin.Context, email string, gated bool) {
+	h.sendScopedCode(c, email, gated, "")
+}
+
+func (h *AuthHandler) sendScopedCode(c *gin.Context, email string, gated bool, prefix string) {
 	// Whether a code can be mailed is read first. If the settings cannot
 	// be read (a DB blip, a secret that will not decrypt) nothing can be
 	// sent, and the code must not fall back to the log either: that would
@@ -86,7 +98,7 @@ func (h *AuthHandler) sendCode(c *gin.Context, email string, gated bool) {
 
 	otp := &model.OTPCode{
 		Email:     email,
-		CodeHash:  codeHash,
+		CodeHash:  prefix + codeHash,
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}
 	// The count above only spares the work for an address already over
@@ -135,15 +147,24 @@ func (h *AuthHandler) otpRateLimited(c *gin.Context) {
 // OTPVerify handles POST /api/v1/auth/otp/verify
 func (h *AuthHandler) OTPVerify(c *gin.Context) {
 	var req struct {
-		Email string `json:"email" binding:"required,email"`
-		Code  string `json:"code" binding:"required"`
+		Email    string `json:"email" binding:"required,email"`
+		Code     string `json:"code" binding:"required"`
+		LinkOIDC bool   `json:"link_oidc"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "email and code are required")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if !h.checkCode(c, email, strings.TrimSpace(req.Code)) {
+	var link *oidcBrowserClaims
+	var prefix string
+	if req.LinkOIDC {
+		link, prefix = h.oidcOTPLink(c, email)
+		if link == nil {
+			return
+		}
+	}
+	if !h.checkScopedCode(c, email, strings.TrimSpace(req.Code), prefix) {
 		return
 	}
 
@@ -158,6 +179,19 @@ func (h *AuthHandler) OTPVerify(c *gin.Context) {
 	if err != nil {
 		response.Internal(c, err)
 		return
+	}
+	if link != nil {
+		if err := h.Store.LinkOIDCIdentity(c, link.Issuer, link.Subject, user); err != nil {
+			if errors.Is(err, store.ErrOIDCIdentityLinked) {
+				clearOIDCCookie(c, oidcLinkCookie)
+				response.Conflict(c, "OIDC_IDENTITY_LINKED", "SSO identity already linked", nil)
+			} else {
+				response.Internal(c, err)
+			}
+			return
+		}
+		clearOIDCCookie(c, oidcLinkCookie)
+		h.auditOIDC(c, user.ID, "link")
 	}
 
 	// Welcome email for new users
@@ -178,10 +212,14 @@ func (h *AuthHandler) OTPVerify(c *gin.Context) {
 // checkCode checks code against the newest valid code mailed to email
 // and uses it up. On failure it writes the 401 and returns false.
 func (h *AuthHandler) checkCode(c *gin.Context, email, code string) bool {
-	otp, err := h.Store.FindLatestValidOTPCode(c, email)
+	return h.checkScopedCode(c, email, code, "")
+}
+
+func (h *AuthHandler) checkScopedCode(c *gin.Context, email, code, prefix string) bool {
+	otp, err := h.Store.FindLatestValidScopedOTPCode(c, email, prefix)
 
 	// Always perform hash comparison to prevent timing-based email enumeration
-	expectedHash := hashOTPCode("") // dummy
+	expectedHash := prefix + hashOTPCode("") // dummy
 	otpID := ""
 	attempts := 0
 	if err == nil && otp != nil {
@@ -201,7 +239,7 @@ func (h *AuthHandler) checkCode(c *gin.Context, email, code string) bool {
 		}
 	}
 
-	codeMatch := hmac.Equal([]byte(hashOTPCode(code)), []byte(expectedHash))
+	codeMatch := hmac.Equal([]byte(prefix+hashOTPCode(code)), []byte(expectedHash))
 
 	if !codeMatch || otpID == "" {
 		if store.MaxOTPAttempts-attempts <= 0 {

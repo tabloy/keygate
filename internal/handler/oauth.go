@@ -63,6 +63,7 @@ func setSecureCookie(c *gin.Context, name, value string, maxAge int, path string
 }
 
 type AuthHandler struct {
+	OIDC    *PortalOIDC
 	Store   *store.Store
 	Config  *config.Config
 	Email   *service.EmailService
@@ -218,7 +219,7 @@ func hashToken(raw string) string {
 }
 
 func (h *AuthHandler) Providers(c *gin.Context) {
-	response.OK(c, gin.H{"dev_login": h.devLoginOpen(c), "otp": true})
+	response.OK(c, gin.H{"dev_login": h.devLoginOpen(c), "otp": true, "oidc": h.OIDC != nil})
 }
 
 // devLoginOpen reports whether this request may use dev-login: the

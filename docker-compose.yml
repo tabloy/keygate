@@ -18,6 +18,9 @@ services:
       # The bundled postgres service, not the localhost URL in .env.example.
       DATABASE_URL: postgres://keygate:keygate@postgres:5432/keygate?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       LICENSE_SIGNING_KEY: ${LICENSE_SIGNING_KEY:?Set LICENSE_SIGNING_KEY in .env}
       # Also taken from the shell or `--env-file`, for deployments that
       # inject secrets as environment variables rather than a .env file.

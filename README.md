@@ -123,6 +123,10 @@ make build && ./bin/keygate
 
 Open **http://localhost:9000** — the setup wizard guides you from there.
 
+### Customer portal SSO
+
+Configure and test SMTP before enabling OIDC sign-in. Keygate confirms the first account link by sending a one-time code to the email supplied by the identity provider. Without SMTP, Keygate prints the code to the server logs, which cannot establish control of the mailbox. See [`.env.example`](.env.example) for the OIDC settings and callback URL.
+
 > 📖 Full docs, deployment guides, and SDK examples at **[keygate.app/docs](https://keygate.app/docs)**
 
 <br />

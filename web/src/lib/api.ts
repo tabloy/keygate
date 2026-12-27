@@ -181,14 +181,16 @@ export const setup = {
 export const auth = {
   me: () =>
     get<{ id: string; email: string; name: string; avatar_url: string; is_admin: boolean; role: string }>("/portal/me"),
-  providers: () => get<{ dev_login: boolean; otp: boolean }>("/auth/providers"),
+  providers: () => get<{ dev_login: boolean; otp: boolean; oidc?: boolean }>("/auth/providers"),
   logout: () => post<void>("/auth/logout"),
   devLogin: (email: string, name: string) => post<{ status: string }>("/auth/dev-login", { email, name }),
-  otpSend: (email: string) => post<{ status: string }>("/auth/otp/send", { email }),
-  otpVerify: (email: string, code: string) =>
+  otpSend: (email: string, linkOIDC = false) =>
+    post<{ status: string }>("/auth/otp/send", { email, ...(linkOIDC ? { link_oidc: true } : {}) }),
+  otpVerify: (email: string, code: string, linkOIDC = false) =>
     post<{ status: string; email: string; name: string; is_admin: boolean; role: string }>("/auth/otp/verify", {
       email,
       code,
+      ...(linkOIDC ? { link_oidc: true } : {}),
     }),
 }
 
