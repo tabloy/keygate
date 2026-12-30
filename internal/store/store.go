@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,10 @@ type Store struct {
 	feedTTL time.Duration
 	// dsn opens the pool RunMigrations uses; see migrationDB.
 	dsn string
+
+	auditMu     sync.RWMutex
+	auditClosed bool
+	auditWG     sync.WaitGroup
 }
 
 func New(dsn string) (*Store, error) {
@@ -53,7 +58,16 @@ func New(dsn string) (*Store, error) {
 	return &Store{DB: db, dsn: dsn}, nil
 }
 
-func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) Close() error {
+	s.auditMu.Lock()
+	s.auditClosed = true
+	s.auditMu.Unlock()
+	s.auditWG.Wait()
+	if s.DB == nil {
+		return nil
+	}
+	return s.DB.Close()
+}
 
 const (
 	// migrationLockWait is how long RunMigrations waits for another
@@ -1715,7 +1729,15 @@ func (s *Store) Audit(ctx context.Context, log *model.AuditLog) {
 		log.ID = newID()
 	}
 	entry := *log
+	s.auditMu.RLock()
+	if s.auditClosed {
+		s.auditMu.RUnlock()
+		return
+	}
+	s.auditWG.Add(1)
+	s.auditMu.RUnlock()
 	go func() {
+		defer s.auditWG.Done()
 		auditCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if entry.ProductID == "" {
