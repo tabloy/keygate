@@ -167,6 +167,204 @@ func TestDirectRequestToProxyAddressIsGuarded(t *testing.T) {
 	}
 }
 
+// A direct request (via NO_PROXY or a single-scheme proxy env var) runs
+// on the unpinned client. If it redirects to a host routed through the
+// proxy, CheckRedirect must not forward the unpinned hostname to the
+// proxy — otherwise a split-DNS name that looks public locally can make
+// the proxy connect to an internal address.
+func TestDirectToProxiedRedirectIsNotFollowed(t *testing.T) {
+	splitDNSLookup := func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host == "split-dns.example.test" {
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	routeDirect := func(svc *WebhookService, hosts map[string]string) {
+		tr := svc.client.Transport.(*http.Transport)
+		baseDial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if target, ok := hosts[addr]; ok {
+				return (&net.Dialer{}).DialContext(ctx, network, target)
+			}
+			return baseDial(ctx, network, addr)
+		}
+	}
+
+	t.Run("NO_PROXY target redirecting to proxied http host", func(t *testing.T) {
+		var proxyHits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer proxy.Close()
+		direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://split-dns.example.test/secret", http.StatusFound)
+		}))
+		defer direct.Close()
+
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv("NO_PROXY", "direct.example.test")
+
+		svc := NewWebhookService(nil, slog.Default(), 2*time.Second, 1, false)
+		svc.lookup = splitDNSLookup
+		routeDirect(svc, map[string]string{"direct.example.test:80": direct.Listener.Addr().String()})
+
+		req, _ := http.NewRequest(http.MethodPost, "http://direct.example.test/hook", nil)
+		resp, err := svc.send(context.Background(), req)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Errorf("status = %d, want 302 returned as-is", resp.StatusCode)
+		}
+		if proxyHits.Load() != 0 {
+			t.Errorf("proxy hits = %d, want 0", proxyHits.Load())
+		}
+	})
+
+	t.Run("single-scheme HTTPS_PROXY direct http redirecting to proxied https host", func(t *testing.T) {
+		var proxyHits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer proxy.Close()
+		direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://split-dns.example.test/secret", http.StatusFound)
+		}))
+		defer direct.Close()
+
+		t.Setenv("HTTP_PROXY", "")
+		t.Setenv("HTTPS_PROXY", proxy.URL)
+		t.Setenv("NO_PROXY", "")
+
+		svc := NewWebhookService(nil, slog.Default(), 2*time.Second, 1, false)
+		svc.lookup = splitDNSLookup
+		routeDirect(svc, map[string]string{"direct.example.test:80": direct.Listener.Addr().String()})
+
+		req, _ := http.NewRequest(http.MethodPost, "http://direct.example.test/hook", nil)
+		resp, err := svc.send(context.Background(), req)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Errorf("status = %d, want 302 returned as-is", resp.StatusCode)
+		}
+		if proxyHits.Load() != 0 {
+			t.Errorf("proxy hits = %d, want 0", proxyHits.Load())
+		}
+	})
+
+	t.Run("two-hop direct to direct to proxied", func(t *testing.T) {
+		var proxyHits, hop2Hits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer proxy.Close()
+		direct2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hop2Hits.Add(1)
+			http.Redirect(w, r, "http://split-dns.example.test/secret", http.StatusFound)
+		}))
+		defer direct2.Close()
+		direct1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://direct2.example.test/hop", http.StatusFound)
+		}))
+		defer direct1.Close()
+
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv("NO_PROXY", "direct1.example.test,direct2.example.test")
+
+		svc := NewWebhookService(nil, slog.Default(), 2*time.Second, 1, false)
+		svc.lookup = splitDNSLookup
+		routeDirect(svc, map[string]string{
+			"direct1.example.test:80": direct1.Listener.Addr().String(),
+			"direct2.example.test:80": direct2.Listener.Addr().String(),
+		})
+
+		req, _ := http.NewRequest(http.MethodPost, "http://direct1.example.test/hook", nil)
+		resp, err := svc.send(context.Background(), req)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		resp.Body.Close()
+		if hop2Hits.Load() != 1 {
+			t.Errorf("hop2 hits = %d, want 1", hop2Hits.Load())
+		}
+		if resp.StatusCode != http.StatusFound {
+			t.Errorf("status = %d, want 302 returned as-is", resp.StatusCode)
+		}
+		if proxyHits.Load() != 0 {
+			t.Errorf("proxy hits = %d, want 0", proxyHits.Load())
+		}
+	})
+
+	t.Run("direct target redirecting to proxied private IP returns ErrPrivateTarget", func(t *testing.T) {
+		var proxyHits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer proxy.Close()
+		direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+		}))
+		defer direct.Close()
+
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv("NO_PROXY", "direct.example.test")
+
+		svc := NewWebhookService(nil, slog.Default(), 2*time.Second, 1, false)
+		routeDirect(svc, map[string]string{"direct.example.test:80": direct.Listener.Addr().String()})
+
+		req, _ := http.NewRequest(http.MethodPost, "http://direct.example.test/hook", nil)
+		if _, err := svc.send(context.Background(), req); !errors.Is(err, ErrPrivateTarget) {
+			t.Fatalf("got %v, want ErrPrivateTarget", err)
+		}
+		if proxyHits.Load() != 0 {
+			t.Errorf("proxy hits = %d, want 0", proxyHits.Load())
+		}
+	})
+
+	t.Run("allowPrivate still follows redirect through proxy", func(t *testing.T) {
+		var proxyHits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer proxy.Close()
+		direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://split-dns.example.test/secret", http.StatusFound)
+		}))
+		defer direct.Close()
+
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv("NO_PROXY", "direct.example.test")
+
+		svc := NewWebhookService(nil, slog.Default(), 2*time.Second, 1, true)
+		routeDirect(svc, map[string]string{"direct.example.test:80": direct.Listener.Addr().String()})
+
+		req, _ := http.NewRequest(http.MethodPost, "http://direct.example.test/hook", nil)
+		resp, err := svc.send(context.Background(), req)
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Errorf("status = %d, want 204", resp.StatusCode)
+		}
+		if proxyHits.Load() != 1 {
+			t.Errorf("proxy hits = %d, want 1", proxyHits.Load())
+		}
+	})
+}
+
 // Behind a proxy an unresolvable host is refused with guidance, not
 // handed to the proxy on trust.
 func TestGuardTargetUnresolvableBehindProxy(t *testing.T) {

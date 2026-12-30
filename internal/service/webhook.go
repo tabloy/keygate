@@ -78,7 +78,24 @@ func NewWebhookService(s *store.Store, logger *slog.Logger, httpTimeout time.Dur
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		return svc.guardTarget(req.Context(), req.URL)
+		if err := svc.guardTarget(req.Context(), req.URL); err != nil {
+			return err
+		}
+		// Never follow a redirect onto a proxied hop from the unpinned
+		// client: the proxy resolves hostnames itself, so a split-DNS
+		// answer could pass guardTarget locally and still reach an
+		// internal address through the proxy. Return the 3xx as-is,
+		// matching the pinned proxied path in send().
+		if !svc.allowPrivate && svc.proxyFor != nil {
+			proxy, err := svc.proxyFor(req.URL)
+			if err != nil {
+				return err
+			}
+			if proxy != nil {
+				return http.ErrUseLastResponse
+			}
+		}
+		return nil
 	}
 	return svc
 }
