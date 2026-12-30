@@ -7390,8 +7390,9 @@ components:
         the number of attempts so far), checked every
         `WEBHOOK_RETRY_INTERVAL` (default 30s), until
         `WEBHOOK_MAX_ATTEMPTS` attempts (default 5) have been made; then
-        it is marked `failed`. Redirects are followed up to 10 hops,
-        each checked against the private address rules. Deliveries are
+        it is marked `failed`. Redirects on direct requests are followed
+        up to 10 hops, each checked against the private address rules;
+        redirects to or through a proxy are not followed. Deliveries are
         sent concurrently, so their order is not guaranteed.
 
         Deduplicate on `id`, within each consumer: an event sent to
