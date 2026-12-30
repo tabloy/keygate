@@ -179,6 +179,9 @@ const en = {
   "plans.floatingTimeout": "Floating Timeout (minutes)",
   "plans.tokenTtlDays": "Check-in Interval (days)",
   "plans.tokenTtlDaysHint": "How long a device can stay offline before it must verify again. 0 = default (7 days).",
+  "plans.cancelUrl": "Checkout cancel URL",
+  "plans.cancelUrlHint":
+    "Where a buyer lands after leaving Stripe Checkout without paying. Empty: the customer portal.",
   "plans.selfSignup": "Self sign-up",
   "plans.selfSignupHint":
     "Visitors claim a free license from this plan's link by confirming their email. Only for plans without a Stripe price, update period or renewals. The link mails a code to any address, even when only emails that hold a license can create an account.",

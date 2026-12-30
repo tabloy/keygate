@@ -1488,7 +1488,8 @@ paths:
           mode for a one-time Stripe price, subscription mode otherwise)
           and the browser is sent there with 307. Stripe returns the
           buyer to `{BASE_URL}/checkout/success?session_id=…`, or to
-          `{BASE_URL}/pricing` on cancel.
+          the plan's `cancel_url` on cancel (`{BASE_URL}/portal` when it
+          has none).
         - A free plan with self sign-up on: 302 to the web form at
           `{BASE_URL}/signup/{checkout_id}`.
 

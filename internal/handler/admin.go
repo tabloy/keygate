@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1182,6 +1183,26 @@ func validateStripePriceID(field, id string) error {
 	return errors.New(field + " must be a Stripe price id (price_...)")
 }
 
+// maxCancelURLLen bounds a plan's cancel_url.
+const maxCancelURLLen = 2048
+
+// validateCancelURL accepts an empty value or an absolute http(s) URL.
+// Stripe rejects anything else when the checkout is created, and the
+// buyer is the one who would meet the failure.
+func validateCancelURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > maxCancelURLLen {
+		return fmt.Errorf("cancel_url cannot exceed %d characters", maxCancelURLLen)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.ContainsAny(raw, " \t\r\n") {
+		return errors.New("cancel_url must be an absolute http:// or https:// URL")
+	}
+	return nil
+}
+
 // normalizeMaintenance validates the maintenance fields against the
 // license type. Only perpetual licenses have a separate update
 // period; on every other type the fields are cleared, mirroring the
@@ -1227,6 +1248,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		// zero-grace plan could only be made with a second PUT.
 		GraceDays            *int   `json:"grace_days"`
 		StripePriceID        string `json:"stripe_price_id"`
+		CancelURL            string `json:"cancel_url"`
 		UpdatesDays          int    `json:"updates_days"`
 		RenewalDays          int    `json:"renewal_days"`
 		StripeRenewalPriceID string `json:"stripe_renewal_price_id"`
@@ -1373,6 +1395,11 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
+	req.CancelURL = strings.TrimSpace(req.CancelURL)
+	if err := validateCancelURL(req.CancelURL); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
 	if h.stripePricesTaken(c, req.StripePriceID, maint.StripeRenewalPriceID, "") {
 		return
 	}
@@ -1409,6 +1436,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		TrialDays:            req.TrialDays,
 		GraceDays:            graceDays,
 		StripePriceID:        req.StripePriceID,
+		CancelURL:            req.CancelURL,
 		UpdatesDays:          maint.UpdatesDays,
 		RenewalDays:          maint.RenewalDays,
 		StripeRenewalPriceID: maint.StripeRenewalPriceID,
@@ -1495,6 +1523,7 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		TrialDays            *int    `json:"trial_days"`
 		GraceDays            *int    `json:"grace_days"`
 		StripePriceID        *string `json:"stripe_price_id"`
+		CancelURL            *string `json:"cancel_url"`
 		UpdatesDays          *int    `json:"updates_days"`
 		RenewalDays          *int    `json:"renewal_days"`
 		StripeRenewalPriceID *string `json:"stripe_renewal_price_id"`
@@ -1732,6 +1761,14 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	if req.GraceDays != nil {
 		p.GraceDays = *req.GraceDays
 		cols = append(cols, "grace_days")
+	}
+	if req.CancelURL != nil {
+		p.CancelURL = strings.TrimSpace(*req.CancelURL)
+		if err := validateCancelURL(p.CancelURL); err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		cols = append(cols, "cancel_url")
 	}
 	purchasePrice := p.StripePriceID
 	if req.StripePriceID != nil {

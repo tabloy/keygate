@@ -272,6 +272,9 @@ type Plan struct {
 	TrialDays      int    `bun:",notnull" json:"trial_days"`
 	GraceDays      int    `bun:",notnull" json:"grace_days"`
 	StripePriceID  string `json:"stripe_price_id,omitempty"`
+	// CancelURL is where Stripe Checkout sends a buyer who backs out of
+	// this plan's /pay link. Empty = the portal.
+	CancelURL string `bun:",notnull" json:"cancel_url,omitempty"`
 	// Maintenance period, perpetual plans only. UpdatesDays is how
 	// long a purchase includes updates for (0 = for life). A renewal
 	// is a one-time purchase of RenewalDays more, sold at

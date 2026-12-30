@@ -184,6 +184,8 @@ const pl = {
   "plans.tokenTtlDays": "Odstęp między potwierdzeniami (dni)",
   "plans.tokenTtlDaysHint":
     "Jak długo urządzenie może być offline, zanim musi ponownie zostać zweryfikowane. 0 = domyślnie (7 dni).",
+  "plans.cancelUrl": "URL po anulowaniu płatności",
+  "plans.cancelUrlHint": "Dokąd trafia kupujący po opuszczeniu Stripe Checkout bez zapłaty. Puste: portal klienta.",
   "plans.selfSignup": "Samodzielna rejestracja",
   "plans.selfSignupHint":
     "Odwiedzający odbierają bezpłatną licencję z linku tego planu, potwierdzając swój e-mail. Tylko dla planów bez ceny Stripe, okresu aktualizacji lub odnowień. Link wysyła kod na każdy adres, nawet gdy konto mogą tworzyć tylko adresy posiadające licencję.",

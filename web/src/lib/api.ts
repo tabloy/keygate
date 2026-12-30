@@ -845,6 +845,8 @@ export interface Plan {
   trial_fallback_plan_id?: string
   grace_days: number
   stripe_price_id?: string
+  // Where Stripe sends a buyer who backs out of checkout. Absent = portal.
+  cancel_url?: string
   // Maintenance period (perpetual plans): days of updates a purchase
   // includes (0 = for life) and the one-time renewal sold in the portal.
   updates_days?: number

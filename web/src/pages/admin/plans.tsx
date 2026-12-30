@@ -437,6 +437,7 @@ function PlanDialog({
     token_ttl_days: plan?.token_ttl_days ?? 0,
     active: plan?.active ?? true,
     stripe_price_id: plan?.stripe_price_id || "",
+    cancel_url: plan?.cancel_url || "",
     updates_days: plan?.updates_days ?? 0,
     renewal_days: plan?.renewal_days ?? 0,
     stripe_renewal_price_id: plan?.stripe_renewal_price_id || "",
@@ -861,6 +862,18 @@ function PlanDialog({
                   onChange={(e) => set("stripe_price_id", e.target.value)}
                   placeholder="price_..."
                 />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="plan-cancel-url">{t("plans.cancelUrl")}</Label>
+                <Input
+                  id="plan-cancel-url"
+                  type="url"
+                  value={form.cancel_url}
+                  maxLength={2048}
+                  onChange={(e) => set("cancel_url", e.target.value)}
+                  placeholder="https://..."
+                />
+                <p className="text-xs text-muted-foreground">{t("plans.cancelUrlHint")}</p>
               </div>
               {/* Self sign-up: free plans only. The /pay link becomes a
                 form where visitors confirm their email to get a key. */}
