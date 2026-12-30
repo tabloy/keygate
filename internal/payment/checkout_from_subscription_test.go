@@ -193,6 +193,19 @@ func TestCheckoutOfAMeteredPrice(t *testing.T) {
 	if form.Get("line_items[0][price]") != f.solo.StripePriceID || form.Has("line_items[0][quantity]") {
 		t.Fatalf("metered line item = %v, want the price and no quantity", form)
 	}
+	if got := form.Get("cancel_url"); got != f.h.BaseURL+"/portal" {
+		t.Fatalf("cancel_url of a plan naming none = %q", got)
+	}
+	f.solo.CancelURL = "https://shop.example/pricing"
+	if err := f.h.Store.UpdatePlan(context.Background(), f.solo); err != nil {
+		t.Fatalf("update plan: %v", err)
+	}
+	if code := pay(f.solo, ""); code != http.StatusTemporaryRedirect {
+		t.Fatalf("/pay = %d, want a redirect to Stripe", code)
+	}
+	if got := sessions[len(sessions)-1].Get("cancel_url"); got != "https://shop.example/pricing" {
+		t.Fatalf("cancel_url = %q, want the plan's own", got)
+	}
 	if code := pay(f.team, ""); code != http.StatusBadRequest {
 		t.Fatalf("/pay of a metered plan sold per seat = %d, want 400", code)
 	}

@@ -171,6 +171,8 @@ const zh = {
   "plans.floatingTimeout": "浮动会话超时 (分钟)",
   "plans.tokenTtlDays": "签到间隔 (天)",
   "plans.tokenTtlDaysHint": "设备离线多久后必须重新验证。0 = 默认 (7 天)。",
+  "plans.cancelUrl": "取消支付返回地址",
+  "plans.cancelUrlHint": "买家未付款离开 Stripe Checkout 后跳转到的页面。留空则跳转到客户门户。",
   "plans.selfSignup": "自助注册",
   "plans.selfSignupHint":
     "访客通过此套餐链接确认邮箱即可领取免费许可证。仅适用于没有 Stripe 价格、更新期和续费的套餐。即使设置为仅持有许可证的邮箱才能创建账号，此链接也会向任何邮箱发送验证码。",

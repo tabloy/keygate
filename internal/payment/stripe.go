@@ -168,7 +168,7 @@ func (h *StripeHandler) CheckoutByPlan(c *gin.Context) {
 		Mode:                stripe.String(mode),
 		LineItems:           []*stripe.CheckoutSessionLineItemParams{item},
 		SuccessURL:          stripe.String(h.BaseURL + "/checkout/success?session_id={CHECKOUT_SESSION_ID}"),
-		CancelURL:           stripe.String(h.BaseURL + "/pricing"),
+		CancelURL:           stripe.String(h.planCancelURL(plan)),
 		AllowPromotionCodes: stripe.Bool(true),
 	}
 	params.Metadata = map[string]string{
@@ -185,6 +185,15 @@ func (h *StripeHandler) CheckoutByPlan(c *gin.Context) {
 		return
 	}
 	c.Redirect(http.StatusTemporaryRedirect, s.URL)
+}
+
+// planCancelURL is where a buyer who backs out of the plan's checkout
+// goes: the plan's own page, or the portal when it names none.
+func (h *StripeHandler) planCancelURL(plan *model.Plan) string {
+	if plan.CancelURL != "" {
+		return plan.CancelURL
+	}
+	return h.BaseURL + "/portal"
 }
 
 // boundedPlanSellable reports whether a plan that hands out a bounded
